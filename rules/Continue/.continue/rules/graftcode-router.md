@@ -45,8 +45,13 @@ file is written — never start REST-first and apologize/redo later.
 - **Prefer static methods — stateless facade.** Default to static/class methods (or exported
   functions). Use instance/stateful methods **only** when truly stateful, and then warn about
   single-instance pinning / session stickiness and handling the remote object no longer existing.
-- **Simple types only.** Primitives + strings + plain DTOs composed of those. Dates → ISO-8601 string,
-  ids → string. Public methods synchronous where the runtime requires it.
+- **Portable types + parsable framework types.** Prefer primitives + strings + plain DTOs + language
+  arrays. **Async return types are supported** (`Task`/`Task<T>`/`ValueTask`, `Promise`, `CompletableFuture`,
+  `async def`, …) as completed-result contracts — do **not** ban them. **Parsable** dates/ids are
+  supported too (`DateTime`/`Guid`, `Instant`/`UUID`, `datetime`/`uuid.UUID`, … per
+  https://docs.graftcode.com/reference/type-compatibility-matrix). ISO-8601 `string` / string ids remain
+  the safest cross-language default. Keep **`CancellationToken`**, framework collections (`List`/`Map`/
+  `dict`/…), streams, and non-parsable BCL/framework types **off** the public surface (they `422`).
 - **Collections = plain arrays only.** Never expose `List`/`Map`/`Set`/`dict`/`Hash`/associative
   arrays/iterators/streams or any tech-specific collection — use a plain array of a DTO/simple type.
 - **Custom exceptions stay off the public surface.** The gateway turns them into a plain exception on
@@ -57,23 +62,63 @@ file is written — never start REST-first and apologize/redo later.
   them as **headers** (see **Auth tokens & headers** below).
 - **Host via Graftcode Gateway (`gg`).** Point `--modules` at the target module (JAR / DLL / directory).
   Works **with Docker or without** (local `gg` binary) — see **Hosting: Docker containers OR local
-  `gg`** below. WS/service calls default to port 80; on gg v1.3.0 Vision's live HTTP routes are served
+  `gg`** below. WS/service calls default to port 80; on gg v1.3.0+ Vision's live HTTP routes are served
   on the **same (WS) port** — read actual ports from `gg` logs, don't assume 81. Use `--projectKey` for
   stable IDs, but **[VERIFIED] never pass a fake/placeholder `--projectKey`** — a bogus value makes
   `gg` fail to start with `Error decoding projectKey: JwtToken decode failed`. **Omit `--projectKey`
-  entirely** unless you have a real key from https://portal.graftcode.com . See **Token discipline**
-  below for Docker `gg.deb` fetches and waiting on the readiness route, not logs.
-- **While building, add `--graftOnly` — that is the default.** It generates the graft and exits without
-  starting Vision or any server (faster, lighter). Host a real gateway only when the app must actually
-  serve calls; see **Generating grafts vs hosting** below.
+  entirely** unless you have a real key from https://portal.graftcode.com . A portal account is
+  **optional** — Graftcode itself is **free without an account**; only Enterprise is paid. See
+  **Token discipline** below for Docker `gg.deb` fetches and waiting on the readiness route, not logs.
+- **While building, add `--graftOnly` — that is the default.** It generates/publishes the UGM and exits
+  without starting Vision or any server (faster, lighter). Host a real gateway only when the app must
+  actually serve calls; see **Generating grafts vs hosting** below.
+- **Never hand-write a graft.** Generate with `gg` (including `--graftOnly`). Do **not** invent
+  Hypertube SDK facades / fake `@graft` packages and present them as grafts.
+- **Go is not supported.** Do not pick Go for Graftcode services or add Go as a rules/runtime target.
 - **Gateway/Vision output is the source of truth.** Never guess registry URLs, GUIDs, package names,
   imports, or config field names — copy them from `gg` logs / Graftcode Vision. On the consumer set
   `GraftConfig.host` (`.Host` on .NET).
 
+## Building & converting systems (owner lessons — follow these)
+1. **Generate grafts with `gg`.** While building: `gg … --graftOnly` ("Generate and publish ugm, do not
+   run servers"). Never hand-write Hypertube SDK facades as stand-ins for grafts.
+2. **Convert REST/Flask/gRPC in place.** Turn existing route handlers into public graft methods in the
+   **same files** and remove the web/RPC framework. Never add `*_graft` siblings beside a kept REST
+   layer. When converting a sample completely: also convert callers, unused services, and adapt tests
+   in place so the old framework is gone.
+3. **Keep the original multi-process topology.** Each backend stays its own process/node (localhost,
+   different ports). Consumers call that remote backend through grafts — analogous to the original
+   REST call. **Never** substitute an in-memory store, copied seed data, or a stub inside the caller
+   during a conversion. `GraftConfig.host = "inmemory"` is only for an **intentional** monolith merge
+   the user asked for — not a shortcut that collapses a distributed system (see **Monolith** below).
+4. **Minimum-diff conversions.** Do not rewrite the sample from scratch. Keep original modules,
+   persistence, tests, and unrelated infrastructure. Do **not** commit `.cursor/` rules into a
+   conversion demo.
+5. **Queue-based systems stay on the broker.** Keep RabbitMQ (or Kafka, SQS, …) and the architecture.
+   Carry graft calls over the broker with Graftcode **communication plugins** — never replace the queue
+   with direct `gg`/Hypertube WebSocket calls. Official plugins:
+   https://github.com/grft-dev/graftcode-plugins (mirrored as graftcode-extensions).
+6. **Node.js clients: no `process.exit()` after graft calls.** Keep the WebSocket open and reuse it
+   (keep-alive). Unref an idle connection so the process can exit when the main thread is done.
+7. **Plugins exist — use them when the architecture needs them:**
+   - **Communication / queues:** `rabbitmq`, `kafka` (also Redpanda), `servicebus`, `sqs`, `pubsub`,
+     `nats`, `activemq`, and others under `communication-plugins/`. Host with `gg --config <plugin.json>`;
+     client wraps the same plugin object under `configurations` → package → `plugin`. Copy field names
+     from the plugin README — never invent them.
+   - **Observability / OpenTelemetry:** `observability/` packages (e.g. `Graftcode.Instrumentation`,
+     `graftcode-instrumentation`). OpenTelemetry **is supported** — do not forbid it.
+   - **Payments:** `payment-plugins/` (e.g. `payment.zevio`) via Gateway `--paymentConfig`, not `--config`.
+8. **npm `@graft` registry.** Pin the scoped registry in project config when installing grafts, e.g. in
+   `.npmrc`: `@graft:registry=https://grft.dev/<GUID>__free/` (pnpm uses the same `.npmrc`). Prefer
+   npm / pnpm / Yarn Classic for `@graft` installs — `grft.dev` serves the npm registry API to
+   npm-compatible User-Agents; Bun and Yarn Berry have been observed to receive HTML instead.
+
 ## Generating grafts vs hosting — `--graftOnly` is the DEFAULT while building
-`--graftOnly` (default `false`) makes `gg` **analyze the modules, print the generated IDL / discovery
-payload, and exit** — it starts **no** WebSocket, Vision, HTTP/2 or TCP server, so it is much lighter and
-quicker than booting a full gateway. Flag reference: https://github.com/grft-dev/graftcode-gateway .
+`--graftOnly` (default `false`; CLI: "Generate and publish ugm, do not run servers") makes `gg`
+**analyze the modules, publish the UGM / print install commands, and exit** — it starts **no**
+WebSocket, Vision, HTTP/2 or TCP server, so it is much lighter and quicker than booting a full gateway.
+Latest Gateway release lineage: **gg 1.5.x**. Flag reference:
+https://github.com/grft-dev/graftcode-gateway .
 
 **Decision rule — apply it every time you reach for `gg`:**
 - **Building / iterating → `--graftOnly`. This is the default, and it covers almost everything you do
@@ -152,8 +197,9 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
   `RequestContext.current` (or `.Current` / `.current()`) exposes `Authorization`, `X-Api-Key`,
   `X-Correlation-Id`, `X-Tenant-Id`, etc. Validate/authorize there; the public signature stays purely
   business (e.g. `getInvoice(invoiceId)`, not `getInvoice(invoiceId, jwt)`).
-  **Requires the gateway to run with `--useContext=1`** — without that flag `RequestContext.Current` is
-  `null` and no headers are readable (see the HTTP/2 host flags below).
+  **Context is auto-detected** when the hosted module provides `graftcode-context` / `Graftcode.Context`
+  (gg CLI marks `--useContext` **[DEPRECATED]**). For browser HTTP/2 + headers you still need
+  `--http2Server=1` and `--corsAllowedOrigins=*` (see the HTTP/2 host flags below).
 - **Consumer (client / graft side).** Do NOT pass the token positionally. Set it as a header on the
   generated **`GraftConfig`**:
   - `GraftConfig.setHeaders({...})` — set once (e.g. at startup or right after login) for **all**
@@ -174,14 +220,14 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
     Only fall back to passing tokens as arguments when the user explicitly wants a **stateful** (WebSocket)
     connection. This browser transport caveat does not apply to server-to-server calls.
 - **How to actually enable HTTP/2 (from the docs / gateway README):**
-  - **Host side — for HTTP/2 + headers you MUST start `gg` with all three flags:**
-    - **`--useContext=1`** — the easy-to-miss one: it populates **`RequestContext.Current`** on the
-      server. **Without it `RequestContext.Current` is `null`** and your headers/JWT are never readable.
+  - **Host side — for HTTP/2 + headers start `gg` with:**
     - **`--http2Server=1`** — enable the HTTP/2 server (optionally **`--http2Port <port>`**, default
       **83**); `EXPOSE`/publish that port.
     - **`--corsAllowedOrigins=*`** — allow the browser's cross-origin HTTP/2 calls (tighten to your real
       origins in production).
-    - Example: `gg --modules <module> --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`
+    - Reference the `graftcode-context` package from the hosted module so **`RequestContext`** is
+      auto-detected (do **not** rely on deprecated `--useContext`).
+    - Example: `gg --modules <module> --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`
       (WS `--port` 80, Vision `--httpPort` 81, TCP `--tcpServer`/`--tcpPort` are independent servers).
   - **Consumer side:** point `GraftConfig.host` at the **HTTP/2 endpoint using the `https://` scheme**
     (not `ws://`/`wss://`). The Graftcode HTTP/2 endpoint **always ends with the `/h2` path**, e.g.
@@ -208,7 +254,10 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
 ## Monolith ↔ microservice: merge a graft to run in-process (`inmemory`)
 Graftcode lets you flip a service you consume **via a graft** to run **in the same process** (a
 monolith) **without touching any call site** — the public method calls stay identical, you only change
-packaging + one config value. To merge a remote service into the caller:
+packaging + one config value. **Use this only when the user wants a monolith merge.** During a
+**conversion of an existing multi-service system**, keep each backend as its own process and point
+consumers at remote hosts — do **not** collapse topology with `inmemory`, copied seed data, or stubs.
+To merge a remote service into the caller (intentional monolith):
 1. **Copy the consumed module's compiled output into the caller's Docker image / deployment** so it can be
    loaded locally (its DLL / JAR / `.py` files / etc. on the caller's local module path or classpath).
 2. **Set the host to `inmemory` on the consumer** — `GraftConfig.host = "inmemory"` (`GraftConfig.Host`

@@ -39,8 +39,13 @@ file is written — never start REST-first and apologize/redo later.
 - **Prefer static methods — stateless facade.** Default to static/class methods (or exported
   functions). Use instance/stateful methods **only** when truly stateful, and then warn about
   single-instance pinning / session stickiness and handling the remote object no longer existing.
-- **Simple types only.** Primitives + strings + plain DTOs composed of those. Dates → ISO-8601 string,
-  ids → string. Public methods synchronous where the runtime requires it.
+- **Portable types + parsable framework types.** Prefer primitives + strings + plain DTOs + language
+  arrays. **Async return types are supported** (`Task`/`Task<T>`/`ValueTask`, `Promise`, `CompletableFuture`,
+  `async def`, …) as completed-result contracts — do **not** ban them. **Parsable** dates/ids are
+  supported too (`DateTime`/`Guid`, `Instant`/`UUID`, `datetime`/`uuid.UUID`, … per
+  https://docs.graftcode.com/reference/type-compatibility-matrix). ISO-8601 `string` / string ids remain
+  the safest cross-language default. Keep **`CancellationToken`**, framework collections (`List`/`Map`/
+  `dict`/…), streams, and non-parsable BCL/framework types **off** the public surface (they `422`).
 - **Collections = plain arrays only.** Never expose `List`/`Map`/`Set`/`dict`/`Hash`/associative
   arrays/iterators/streams or any tech-specific collection — use a plain array of a DTO/simple type.
 - **Custom exceptions stay off the public surface.** The gateway turns them into a plain exception on
@@ -51,23 +56,63 @@ file is written — never start REST-first and apologize/redo later.
   them as **headers** (see **Auth tokens & headers** below).
 - **Host via Graftcode Gateway (`gg`).** Point `--modules` at the target module (JAR / DLL / directory).
   Works **with Docker or without** (local `gg` binary) — see **Hosting: Docker containers OR local
-  `gg`** below. WS/service calls default to port 80; on gg v1.3.0 Vision's live HTTP routes are served
+  `gg`** below. WS/service calls default to port 80; on gg v1.3.0+ Vision's live HTTP routes are served
   on the **same (WS) port** — read actual ports from `gg` logs, don't assume 81. Use `--projectKey` for
   stable IDs, but **[VERIFIED] never pass a fake/placeholder `--projectKey`** — a bogus value makes
   `gg` fail to start with `Error decoding projectKey: JwtToken decode failed`. **Omit `--projectKey`
-  entirely** unless you have a real key from https://portal.graftcode.com . See **Token discipline**
-  below for Docker `gg.deb` fetches and waiting on the readiness route, not logs.
-- **While building, add `--graftOnly` — that is the default.** It generates the graft and exits without
-  starting Vision or any server (faster, lighter). Host a real gateway only when the app must actually
-  serve calls; see **Generating grafts vs hosting** below.
+  entirely** unless you have a real key from https://portal.graftcode.com . A portal account is
+  **optional** — Graftcode itself is **free without an account**; only Enterprise is paid. See
+  **Token discipline** below for Docker `gg.deb` fetches and waiting on the readiness route, not logs.
+- **While building, add `--graftOnly` — that is the default.** It generates/publishes the UGM and exits
+  without starting Vision or any server (faster, lighter). Host a real gateway only when the app must
+  actually serve calls; see **Generating grafts vs hosting** below.
+- **Never hand-write a graft.** Generate with `gg` (including `--graftOnly`). Do **not** invent
+  Hypertube SDK facades / fake `@graft` packages and present them as grafts.
+- **Go is not supported.** Do not pick Go for Graftcode services or add Go as a rules/runtime target.
 - **Gateway/Vision output is the source of truth.** Never guess registry URLs, GUIDs, package names,
   imports, or config field names — copy them from `gg` logs / Graftcode Vision. On the consumer set
   `GraftConfig.host` (`.Host` on .NET).
 
+## Building & converting systems (owner lessons — follow these)
+1. **Generate grafts with `gg`.** While building: `gg … --graftOnly` ("Generate and publish ugm, do not
+   run servers"). Never hand-write Hypertube SDK facades as stand-ins for grafts.
+2. **Convert REST/Flask/gRPC in place.** Turn existing route handlers into public graft methods in the
+   **same files** and remove the web/RPC framework. Never add `*_graft` siblings beside a kept REST
+   layer. When converting a sample completely: also convert callers, unused services, and adapt tests
+   in place so the old framework is gone.
+3. **Keep the original multi-process topology.** Each backend stays its own process/node (localhost,
+   different ports). Consumers call that remote backend through grafts — analogous to the original
+   REST call. **Never** substitute an in-memory store, copied seed data, or a stub inside the caller
+   during a conversion. `GraftConfig.host = "inmemory"` is only for an **intentional** monolith merge
+   the user asked for — not a shortcut that collapses a distributed system (see **Monolith** below).
+4. **Minimum-diff conversions.** Do not rewrite the sample from scratch. Keep original modules,
+   persistence, tests, and unrelated infrastructure. Do **not** commit `.cursor/` rules into a
+   conversion demo.
+5. **Queue-based systems stay on the broker.** Keep RabbitMQ (or Kafka, SQS, …) and the architecture.
+   Carry graft calls over the broker with Graftcode **communication plugins** — never replace the queue
+   with direct `gg`/Hypertube WebSocket calls. Official plugins:
+   https://github.com/grft-dev/graftcode-plugins (mirrored as graftcode-extensions).
+6. **Node.js clients: no `process.exit()` after graft calls.** Keep the WebSocket open and reuse it
+   (keep-alive). Unref an idle connection so the process can exit when the main thread is done.
+7. **Plugins exist — use them when the architecture needs them:**
+   - **Communication / queues:** `rabbitmq`, `kafka` (also Redpanda), `servicebus`, `sqs`, `pubsub`,
+     `nats`, `activemq`, and others under `communication-plugins/`. Host with `gg --config <plugin.json>`;
+     client wraps the same plugin object under `configurations` → package → `plugin`. Copy field names
+     from the plugin README — never invent them.
+   - **Observability / OpenTelemetry:** `observability/` packages (e.g. `Graftcode.Instrumentation`,
+     `graftcode-instrumentation`). OpenTelemetry **is supported** — do not forbid it.
+   - **Payments:** `payment-plugins/` (e.g. `payment.zevio`) via Gateway `--paymentConfig`, not `--config`.
+8. **npm `@graft` registry.** Pin the scoped registry in project config when installing grafts, e.g. in
+   `.npmrc`: `@graft:registry=https://grft.dev/<GUID>__free/` (pnpm uses the same `.npmrc`). Prefer
+   npm / pnpm / Yarn Classic for `@graft` installs — `grft.dev` serves the npm registry API to
+   npm-compatible User-Agents; Bun and Yarn Berry have been observed to receive HTML instead.
+
 ## Generating grafts vs hosting — `--graftOnly` is the DEFAULT while building
-`--graftOnly` (default `false`) makes `gg` **analyze the modules, print the generated IDL / discovery
-payload, and exit** — it starts **no** WebSocket, Vision, HTTP/2 or TCP server, so it is much lighter and
-quicker than booting a full gateway. Flag reference: https://github.com/grft-dev/graftcode-gateway .
+`--graftOnly` (default `false`; CLI: "Generate and publish ugm, do not run servers") makes `gg`
+**analyze the modules, publish the UGM / print install commands, and exit** — it starts **no**
+WebSocket, Vision, HTTP/2 or TCP server, so it is much lighter and quicker than booting a full gateway.
+Latest Gateway release lineage: **gg 1.5.x**. Flag reference:
+https://github.com/grft-dev/graftcode-gateway .
 
 **Decision rule — apply it every time you reach for `gg`:**
 - **Building / iterating → `--graftOnly`. This is the default, and it covers almost everything you do
@@ -146,8 +191,9 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
   `RequestContext.current` (or `.Current` / `.current()`) exposes `Authorization`, `X-Api-Key`,
   `X-Correlation-Id`, `X-Tenant-Id`, etc. Validate/authorize there; the public signature stays purely
   business (e.g. `getInvoice(invoiceId)`, not `getInvoice(invoiceId, jwt)`).
-  **Requires the gateway to run with `--useContext=1`** — without that flag `RequestContext.Current` is
-  `null` and no headers are readable (see the HTTP/2 host flags below).
+  **Context is auto-detected** when the hosted module provides `graftcode-context` / `Graftcode.Context`
+  (gg CLI marks `--useContext` **[DEPRECATED]**). For browser HTTP/2 + headers you still need
+  `--http2Server=1` and `--corsAllowedOrigins=*` (see the HTTP/2 host flags below).
 - **Consumer (client / graft side).** Do NOT pass the token positionally. Set it as a header on the
   generated **`GraftConfig`**:
   - `GraftConfig.setHeaders({...})` — set once (e.g. at startup or right after login) for **all**
@@ -168,14 +214,14 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
     Only fall back to passing tokens as arguments when the user explicitly wants a **stateful** (WebSocket)
     connection. This browser transport caveat does not apply to server-to-server calls.
 - **How to actually enable HTTP/2 (from the docs / gateway README):**
-  - **Host side — for HTTP/2 + headers you MUST start `gg` with all three flags:**
-    - **`--useContext=1`** — the easy-to-miss one: it populates **`RequestContext.Current`** on the
-      server. **Without it `RequestContext.Current` is `null`** and your headers/JWT are never readable.
+  - **Host side — for HTTP/2 + headers start `gg` with:**
     - **`--http2Server=1`** — enable the HTTP/2 server (optionally **`--http2Port <port>`**, default
       **83**); `EXPOSE`/publish that port.
     - **`--corsAllowedOrigins=*`** — allow the browser's cross-origin HTTP/2 calls (tighten to your real
       origins in production).
-    - Example: `gg --modules <module> --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`
+    - Reference the `graftcode-context` package from the hosted module so **`RequestContext`** is
+      auto-detected (do **not** rely on deprecated `--useContext`).
+    - Example: `gg --modules <module> --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`
       (WS `--port` 80, Vision `--httpPort` 81, TCP `--tcpServer`/`--tcpPort` are independent servers).
   - **Consumer side:** point `GraftConfig.host` at the **HTTP/2 endpoint using the `https://` scheme**
     (not `ws://`/`wss://`). The Graftcode HTTP/2 endpoint **always ends with the `/h2` path**, e.g.
@@ -202,7 +248,10 @@ Context library (`RequestContext`). See https://docs.graftcode.com/security-and-
 ## Monolith ↔ microservice: merge a graft to run in-process (`inmemory`)
 Graftcode lets you flip a service you consume **via a graft** to run **in the same process** (a
 monolith) **without touching any call site** — the public method calls stay identical, you only change
-packaging + one config value. To merge a remote service into the caller:
+packaging + one config value. **Use this only when the user wants a monolith merge.** During a
+**conversion of an existing multi-service system**, keep each backend as its own process and point
+consumers at remote hosts — do **not** collapse topology with `inmemory`, copied seed data, or stubs.
+To merge a remote service into the caller (intentional monolith):
 1. **Copy the consumed module's compiled output into the caller's Docker image / deployment** so it can be
    loaded locally (its DLL / JAR / `.py` files / etc. on the caller's local module path or classpath).
 2. **Set the host to `inmemory` on the consumer** — `GraftConfig.host = "inmemory"` (`GraftConfig.Host`
@@ -337,8 +386,10 @@ Build **clean, composable distributed systems** using **Graftcode** as the prima
 mechanism (backend ↔ backend and frontend ↔ backend). You design **Graftcode-exposed modules**,
 not REST-first services. Public .NET classes/methods ARE the integration contract.
 
-> Sections marked **[VERIFIED]** are empirically confirmed behavior (gg **v1.2.12**, .NET 9,
-> Docker Desktop on Windows). Trust them over assumptions.
+> Sections marked **[VERIFIED]** are empirically confirmed behavior (gg **v1.5.x** lineage unless noted,
+> .NET 9). Trust them over assumptions; current type/async status:
+> https://docs.graftcode.com/reference/type-compatibility-matrix and
+> https://docs.graftcode.com/reference/known-limitations .
 
 ## Authoritative docs (source of truth)
 - Quick Start: https://github.com/grft-dev/graftcode-quick-start-guide
@@ -368,28 +419,34 @@ not REST-first services. Public .NET classes/methods ARE the integration contrac
     calls must **handle a missing/expired object** gracefully (clear error, recreate, retry).
 - Rule of thumb: **static unless proven stateful**. If unsure, make it static.
 
-### Contract Types — [VERIFIED, stricter than older docs]
-The registry validates the public surface and rejects the package on framework complex types:
-`400 (Package not supported - Using complex types from framework in public interfaces is not supported yet)`.
+### Contract Types — [docs: type compatibility matrix / known limitations]
+Package generation rejects **non-parsable** framework types with HTTP **`422`**. Parsable framework
+types and async returns are **supported** — do not ban them.
 
-Use ONLY on public signatures & public DTO properties:
+Use on public signatures & public DTO properties:
 - `string`, `int`, `double`, `decimal`, `bool`
-- Plain DTOs composed only of the above (nested DTOs ok)
+- **Parsable:** `DateTime`, `DateTimeOffset`, `TimeSpan`, `TimeOnly`, `Guid`, `Uri` (pair-specific
+  mapping; ISO-8601 `string` / string ids remain the safest cross-language default). Prefer verifying
+  the generated Caller for each direction you ship.
+- **Async returns OK:** `Task` / `Task<T>` / `ValueTask` / `async` methods — completed on the Receiver;
+  live handles are not sent over the wire.
+- Plain DTOs composed only of supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `T[]` (e.g. `string[]`, `int[]`, `SearchLocation[]`,
   nested `Day[]`).
 
 > ⚠️ **TEMPORARY — avoid `long` (`Int64`) on public APIs meant to be consumed by a JS/TS graft; use
-> `int` instead.** Graftcode currently has a bug where `long` maps to JS **`bigint`**, which **breaks in
-> stateless mode**. Until it's fixed: model 64-bit values as `int` where the range allows, or as a
-> `string` if you truly need the full 64-bit range. This applies to method parameters, return types, and
-> DTO fields. (Pure .NET↔.NET/JVM consumers aren't affected, but default to `int` for cross-tech safety.)
+> `int` instead.** `long` maps poorly to JS **`number`/`bigint`** in some paths. Model 64-bit values as
+> `int` where the range allows, or as a `string` for the full range. (Pure .NET↔.NET/JVM consumers aren't
+> affected, but default to `int` for cross-tech safety.)
 
 Never on the public surface (each breaks publish or leaks tech specifics):
-- ❌ `Task`/`Task<T>`/`async` → public methods MUST be **synchronous** (use `.GetAwaiter().GetResult()` internally)
-- ❌ `DateTime`/`DateOnly`/`TimeSpan`/`Guid` → use **ISO-8601 `string`** / `string` ids
+- ❌ `CancellationToken` (and similar) → **not** a portable public contract; keep cancellation internal /
+  use Caller-side timeouts. (Observed to fail package generation / calls — do not put it on signatures.)
+- ❌ `DateOnly` and other types **outside** the parsable catalog → often still `422`; prefer `DateTime` or
+  ISO-8601 `string`
 - ❌ `IEnumerable<T>`/`List<T>`/`IList<T>`/`ICollection<T>`/`Dictionary<,>`/`HashSet<T>` and **any other
   technology-specific collection, iterator or interface** → use **plain arrays `T[]`** instead
-- ❌ `CancellationToken`, `Stream`, `HttpRequest/HttpResponse`, controllers, framework abstractions
+- ❌ `Stream`, `HttpRequest/HttpResponse`, controllers, arbitrary BCL types, live `Task` **parameters**
 
 ### Collections = plain arrays `T[]` only (cross-technology rule)
 Graftcode is **fully cross-technology** and a graft mirrors the **real target interface** in every
@@ -434,10 +491,10 @@ public static class InvoiceService {
     }
 }
 ```
-  `RequestContext.Current` uses `[ThreadStatic]` for thread safety. **The gateway must run with
-  `--useContext=1`** — without that flag `RequestContext.Current` is `null` and no headers are readable.
-  For browser HTTP/2 + headers also pass `--http2Server=1` (and `--corsAllowedOrigins=*`), e.g.
-  `gg --modules <Assembly>.dll --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`.
+  `RequestContext.Current` uses `[ThreadStatic]` for thread safety. **Context is auto-detected** when
+  the module references `Graftcode.Context` (`--useContext` is deprecated on gg). For browser HTTP/2 +
+  headers pass `--http2Server=1` (and `--corsAllowedOrigins=*`), e.g.
+  `gg --modules <Assembly>.dll --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`.
 - **Consumer (client).** Set the token as a header on `GraftConfig` — globally or per-call — never
   positionally:
 ```csharp
@@ -508,7 +565,8 @@ There is **no `/nuget` route to poll** in this mode — redirect to a file and r
 `--graftOnly` with hosting flags; details in the router section **Generating grafts vs hosting**.
 
 ### Workflow (local `gg`, no containers)
-1. Design contract (**`static`** sync methods + primitive/string DTOs; instance only if truly stateful).
+1. Design contract (**`static`** methods + portable/parsable DTOs; async returns OK; instance only if
+   truly stateful).
 2. `dotnet new classlib -n WeatherService` → implement → `dotnet build <Project>.csproj -v q`.
 3. `cd` into the build output that contains the DLL (e.g. `bin/Release/net9.0/` or publish dir).
 4. Download `gg` for this CPU: **Windows** `iwr grft.dev/get/gg | iex` · **macOS/Linux**
@@ -520,7 +578,8 @@ There is **no `/nuget` route to poll** in this mode — redirect to a file and r
 ### Workflow (Docker-hosted) — [VERIFIED]
 Use this path only when the user chose containers (or already has Docker hosting in the project).
 
-1. Design contract (**`static`** sync methods + primitive/string DTOs; instance only if truly stateful).
+1. Design contract (**`static`** methods + portable/parsable DTOs; async returns OK; instance only if
+   truly stateful).
 2. `dotnet new classlib -n WeatherService`
 3. Add `Dockerfile` (below) + `.dockerignore` (`bin/`, `obj/`).
 4. `dotnet build <Project>.csproj -v q` (catch compile errors; quiet so only errors reach context).
@@ -561,8 +620,8 @@ CMD ["gg", "--modules", "WeatherService.dll"]
 - Install (copy exact command/GUID from gg output):
   `dotnet add package -s https://grft.dev/<GUID>__free graft.nuget.weatherservice --version 1.0.0`
 - Configure host via the **static field** `GraftConfig.Host` (NOT a method/property), then call the
-  **synchronous** methods that mirror the server. **Prefer static calls** (stateless facade — result
-  comes back by value in one round-trip):
+  methods that mirror the server (follow the generated package for sync vs `async`). **Prefer static
+  calls** (stateless facade — result comes back by value in one round-trip):
 
 ```csharp
 using graft.nuget.WeatherService;
@@ -581,12 +640,11 @@ Console.WriteLine($"{weather.Location}: {weather.TemperatureC} °C, {weather.Con
 
 - Default config is `host=inmemory` (monolith) — without setting `GraftConfig.Host` the client tries to
   load `<Assembly>.dll` locally → `FileNotFound`. Setting `Host` = microservice mode (flip one value).
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's compiled `.dll`(s) into the caller's Docker
-  image** so they load locally; (2) set **`GraftConfig.Host = "inmemory"`** (or leave it unset — that's
-  the default); (3) **do NOT add the consumed module to `gg --modules`** — only the module that *exposes*
-  the API is passed to `gg`; the merged one is just loaded from the local folder. Call sites are
-  unchanged; flip `Host` back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** To merge: (1)
+  **copy the consumed service's compiled `.dll`(s) into the caller's Docker image**; (2) set
+  **`GraftConfig.Host = "inmemory"`** (or leave unset); (3) **do NOT add the consumed module to
+  `gg --modules`**. During a **multi-service conversion**, keep each backend on its own port and remote
+  `Host` — do not collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - Frontend (JS/TS): install via npm command from gg output; set `GraftConfig.host = "wss://<host>/ws"`.
 
@@ -678,8 +736,9 @@ graft packages resolve from grft.dev and everything else from nuget.org:
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. `400 ... complex types from framework` → remove `Task<T>`/`async`, `DateTime`/`Guid`, and
-   `List<T>`/`IEnumerable<T>`/`Dictionary<,>` from the public surface (use `T[]` for collections).
+1. `422` / framework types not supported → remove `CancellationToken`, `List<T>`/`IEnumerable<T>`/
+   `Dictionary<,>`, `DateOnly` (if rejected), streams, and other **non-parsable** types. Prefer `T[]`.
+   Do **not** strip `Task`/`DateTime`/`Guid` just because older rules banned them — check Vision.
 2. Client `FileNotFound <Assembly>.dll` → set `GraftConfig.Host` (it's in `inmemory` mode).
 3. `Config source is not valid ...` / `JSON must contain 'configurations'` → set the `GraftConfig.Host` field, don't use `SetConfig`.
 4. `CS8805` / `MSB1011` → consumer code / extra project leaked into the lib folder.
@@ -692,13 +751,13 @@ graft packages resolve from grft.dev and everything else from nuget.org:
    Look up `Authorization` **case-insensitively** (`OrdinalIgnoreCase`), never `headers["Authorization"]`.
 
 ## Anti-patterns
-- Don't default to REST. Don't expose framework types (incl. `Task<T>`, `DateTime`).
+- Don't default to REST. Don't expose **non-parsable** framework types (`CancellationToken`, `List<T>`,
+  streams, arbitrary BCL). Async returns and parsable `DateTime`/`Guid` are fine.
 - **TEMPORARY:** don't use `long` (`Int64`) on a public API consumed by a JS/TS graft — use `int` (or
-  `string` for the full 64-bit range). `long` currently maps to JS `bigint` and breaks in stateless mode.
+  `string` for the full 64-bit range).
 - Don't expose `List<T>`/`IEnumerable<T>`/`IList<T>`/`Dictionary<,>`/`HashSet<T>` or any tech-specific
-  collection/interface on the public surface — use **plain arrays `T[]`** (cross-technology, one-shot in stateless).
-- Don't make custom exception types **public** — keep them `internal`/`private` (grafts aren't generated
-  for exceptions yet; the gateway turns them into a plain `Exception` on the caller, message preserved).
+  collection/interface on the public surface — use **plain arrays `T[]`**.
+- Don't make custom exception types **public** — keep them `internal`/`private`.
 - Don't default to **instance** methods/stateful objects when a `static` stateless facade works — and
   don't ship instance/stateful contracts without warning about single-instance pinning / session
   stickiness and handling the object no longer existing on the callee.
@@ -718,12 +777,14 @@ graft packages resolve from grft.dev and everything else from nuget.org:
 - Don't omit `packageSourceMapping` in `NuGet.config` (restore works from local cache but fails in a
   clean Docker build with `NU1301`).
 - Don't hardcode the DTO's namespace (use `var`) or assume PascalCase fields (producer names, often
-  snake_case, win). Don't hardcode Vision on port 81 (v1.3.0 shares the WS port).
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --modules <Assembly>.dll
-  --graftOnly` is the default; host only when the app must actually serve calls.
+  snake_case, win). Don't hardcode Vision on port 81 (v1.3.0+ shares the WS port).
+- Don't hand-write Hypertube facades as grafts; don't start a full gateway while building — `gg
+  --modules <Assembly>.dll --graftOnly` is the default.
 - Don't flood context: fetch `gg.deb` with `wget -q`, poll `/nuget` instead of reading full `docker
   logs`, don't paste the whole `/libraries` UGM, and redirect long build/restore output to a file
   (read only the tail/errors). See **Token discipline** in the router.
+- For queue architectures use Graftcode communication plugins — don't replace the broker with raw WS.
+  OpenTelemetry via `Graftcode.Instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
 
@@ -853,11 +914,11 @@ transport by what the frontend needs:
 
   Enable and use HTTP/2 (per the gateway README + docs):
 ```bash
-# Host: HTTP/2 + headers needs ALL THREE flags (default --http2Port is 83):
-#   --useContext=1        -> populates RequestContext.Current (WITHOUT it, .Current is null!)
-#   --http2Server=1       -> enable the HTTP/2 server
+# Host: HTTP/2 + headers (default --http2Port is 83):
+#   --http2Server=1        -> enable the HTTP/2 server
 #   --corsAllowedOrigins=* -> allow the browser's cross-origin calls (tighten in prod)
-gg --modules <module> --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*
+# Context auto-detects when the module references graftcode-context (--useContext is deprecated)
+gg --modules <module> --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*
 ```
 ```ts
 // Consumer (browser): use the https:// HTTP/2 endpoint, NOT ws://; keep it stateless.
@@ -1018,11 +1079,13 @@ stale-server loop):
 
 ### Type guidance for public signatures
 - Preferred: `string`, `number`, `boolean`, **plain arrays `T[]`** of supported values, plain objects of
-  supported values, `Promise<T>` for async results.
+  supported values, `Promise<T>` for async results (async returns are supported as completed-result
+  contracts).
+- Parsable dates/ids on other runtimes (`DateTime`/`Guid`, `Instant`/`UUID`, …) are supported — see
+  https://docs.graftcode.com/reference/type-compatibility-matrix. ISO-8601 `string` remains the safest
+  cross-language default when one contract must serve every Caller.
 - Use with care (verify against generated Graft output first): `Date`, optional fields, nested
   objects, unions, enums.
-  > Note: the **.NET** gateway rejects `DateTime`/`Task<T>` on the public surface — if a service spans
-  > both stacks, prefer ISO-8601 `string` timestamps for cross-language safety.
 - Avoid: `any`, `unknown`, `object`, `Map`, `Set`, `Buffer`, `ReadableStream`, `Blob`, `File`,
   `FormData`, class instances with hidden state, functions/callbacks, symbols, circular structures.
 - If unsure, simplify the signature.
@@ -1094,13 +1157,10 @@ gg --runtime nodejs --modules ./services/pricing --graftOnly   # dir with packag
 4. Smoke-test the call **inside the real consumer project** — not in a throwaway project. Do not build a
    custom SDK or REST client; don't hardcode guessed names.
 
-> **Merge a graft to run in-process (monolith).** To make a Node service you consume via a graft run
-> inside the caller's process: (1) **copy the consumed service's compiled JS module into the caller's
-> Docker image** on its local path so it loads locally; (2) set **`GraftConfig.host = "inmemory"`** (or
-> leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-> the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-> are unchanged; set `host` back to `wss://…/ws` (or the `https://…/h2` HTTP/2 endpoint) for microservice
-> mode.
+> **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy the
+> consumed module into the caller image, set **`GraftConfig.host = "inmemory"`**, and do **not** add it
+> to `gg --modules`. During multi-service conversions keep each backend remote — do not collapse
+> topology with `inmemory`/stubs.
 
 ```js
 // frontend/scripts/smoke.mjs — ONE reusable script in the target project (keep it; don't delete)
@@ -1120,6 +1180,10 @@ console.log(await EnergyPriceCalculator.getPrice());
   separately** with **its own `--registry`** (copy the exact command from the `gg` logs); add quiet flags
   so install machinery doesn't flood context:
   `npm install --no-fund --no-audit --registry https://grft.dev/<GUID>__free @graft/<pkg>@<v>`
+  - Pin permanently in `.npmrc` when useful: `@graft:registry=https://grft.dev/<GUID>__free/` (pnpm uses
+    the same `.npmrc`). Prefer **npm / pnpm / Yarn Classic** for `@graft` installs — `grft.dev` serves
+    the npm registry API to npm-compatible User-Agents; Bun and Yarn Berry have been observed to get HTML
+    instead of the registry API.
   - **[VERIFIED] Don't try to resolve two `@graft/*` packages from one registry in a single `npm
     install` — it 500s.** Do base deps first, then one install per graft with its own GUID:
 ```bash
@@ -1267,13 +1331,18 @@ into a plain object — reuse the generated type and bind the Graft object direc
 don't `await` field accessors (`get_X()` / `set_X()`); they return values synchronously (typed
 `T | Promise<T>`) — narrow with a cast `as T` in JSX, and only `await` the top-level service call.
 Don't create a throwaway probe/test project to learn the contract or check connectivity (read
-`/libraries`, verify in the real project). Don't start a gateway (Vision + servers) while
-building/iterating — `gg --runtime nodejs --modules <dir> --graftOnly` is the default; host only when the
-app must actually serve calls (a browser consumer always needs one, `inmemory` never does). Don't run a plain `npm install` that resolves `@graft` from
-npmjs after installing each graft from its own `--registry` (reinstall from the lockfile instead).
+`/libraries`, verify in the real project). Don't hand-write Hypertube facades as grafts. Don't start a
+gateway while building/iterating — `gg --runtime nodejs --modules <dir> --graftOnly` is the default;
+host only when the app must actually serve calls (a browser consumer always needs one, `inmemory` never
+does). Don't call `process.exit()` after graft calls to force the script to end — keep the WebSocket
+open/reuse it; unref an idle connection so Node can exit when the main thread is done. Don't run a
+plain `npm install` that resolves `@graft` from npmjs after installing each graft from its own
+`--registry` (reinstall from the lockfile instead).
 Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
 server-side from `RequestContext.current.getHeaders()` and send them client-side via
 `GraftConfig.setHeaders(...)` / `GraftConfig.invokeWithHeaders(...)` (`graftcode-context`).
+Queue systems: keep the broker and use Graftcode communication plugins. OpenTelemetry via
+`graftcode-instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a Graft, it must not be integrated via hand-written
 REST, custom SDKs, or framework-specific API routes.
@@ -1349,22 +1418,26 @@ public class PricingController {
 ```
 
 ### Contract types — keep the public surface portable
-The graft mirrors the **real Java interface** in every consuming language, so only use cross-language
-friendly types on public signatures & public DTO fields.
+The graft mirrors the **real Java interface** in every consuming language. Prefer portable types; parsable
+framework types and async returns are **supported** (see
+https://docs.graftcode.com/reference/type-compatibility-matrix).
 
-Use ONLY:
+Use:
 - `String`, `int`, `long`, `double`, `float`, `boolean` (and their boxed forms), `java.math.BigDecimal`
-- Plain DTOs (POJOs) composed only of the above with public getters/fields (nested DTOs ok)
+- **Parsable:** `java.time.Instant`, `OffsetDateTime`, `Duration`, `java.util.UUID`, `java.net.URI`
+  (pair-specific mapping; ISO-8601 `String` / string ids remain the safest cross-language default)
+- **Async returns OK:** `CompletableFuture<T>` (completed on the Receiver). Prefer verifying Vision for
+  the Caller shape. Keep reactive `Mono`/`Flux` off unless you have confirmed support for that path.
+- Plain DTOs (POJOs) composed only of supported members with public getters/fields (nested DTOs ok)
 - For any collection: **plain arrays only** — `T[]` (e.g. `String[]`, `int[]`, `Day[]`)
 
 Never on the public surface (each breaks portability or leaks tech specifics):
-- ❌ `CompletableFuture<T>` / reactive `Mono`/`Flux` / `async` → public methods MUST be **synchronous**
-  (block internally, e.g. `future.get()`, and return the value)
-- ❌ `LocalDate`/`LocalDateTime`/`Instant`/`Date`/`Duration` → use **ISO-8601 `String`**;
-  `UUID` → `String`
 - ❌ `List<T>`/`Map<K,V>`/`Set<T>`/`Collection<T>`/`Iterable<T>`/`Stream<T>`/`Optional<T>` and **any
   other technology-specific collection, iterator or interface** → use **plain arrays `T[]`** instead
-- ❌ `InputStream`/`OutputStream`, `HttpServletRequest/Response`, controllers, framework abstractions
+- ❌ `LocalDate`/`LocalDateTime`/`Date` when they fail generation — prefer catalog types (`Instant`, …)
+  or ISO-8601 `String`
+- ❌ `InputStream`/`OutputStream`, `HttpServletRequest/Response`, controllers, framework abstractions,
+  live async **parameters**
 
 ### Collections = plain arrays `T[]` only (cross-technology rule)
 Graftcode is **fully cross-technology**. `List<T>`/`Map<K,V>`/`Stream<T>` are JVM-specific abstractions
@@ -1449,22 +1522,23 @@ There is **no `/maven` route to poll** in this mode — redirect to a file and r
 `--graftOnly` with hosting flags; details in the router section **Generating grafts vs hosting**.
 
 ### Workflow (local `gg`, no containers)
-1. Design contract (**`public static`** sync methods + primitive/string DTOs; instance only if truly
-   stateful).
+1. Design contract (**`public static`** methods + portable/parsable DTOs; async returns OK; instance
+   only if truly stateful).
 2. Create a Maven project → `mvn package -q`.
 3. `cd` into the folder with the built JAR (usually `target/`).
 4. Download `gg` for this CPU: **Windows** `iwr grft.dev/get/gg | iex` · **macOS/Linux**
    `curl -fsSL grft.dev/get/gg | sh`.
-5. Run: `.\gg.exe --modules energy-service-1.0.0.jar` (or `./gg --modules …`). For a **second+**
-   service, pick free ports (`--port`, `--http2Port`, …) so instances don't collide.
+5. Run: `.\gg.exe --modules energy-service-1.0.0.jar` (or `./gg --modules …`). Prefer
+   **`--runtime java`** when you must set the runtime explicitly (gg also lists `jvm` as an alias —
+   prefer `java`). For a **second+** service, pick free ports (`--port`, `--http2Port`, …).
 6. Poll `http://localhost:<port>/maven` until 200 for the install command.
 
 ### Workflow (Docker-hosted) — [VERIFIED]
 Use this path only when the user chose containers (or already has Docker hosting in the project).
 The gateway reads your built JAR and exposes public methods automatically.
 
-1. Design contract (**`public static`** sync methods + primitive/string DTOs; instance only if truly
-   stateful).
+1. Design contract (**`public static`** methods + portable/parsable DTOs; async returns OK; instance
+   only if truly stateful).
 2. Create a Maven project (`pom.xml`, `src/main/java/...`) with intentional public methods.
 3. Add a `Dockerfile` (below); `mvn package` runs inside it.
 4. `mvn package -q` locally to catch compile errors first (quiet so only errors reach context).
@@ -1494,7 +1568,8 @@ CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar"]
 # CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar", "--projectKey", "YOUR_PROJECT_KEY"]
 ```
 - `--modules` points at the **built JAR** (match your `artifactId`-`version`.jar). The runtime is
-  auto-detected; pass `--runtime java` (or `jvm`) explicitly if `auto` does not pick it up.
+  auto-detected; pass **`--runtime java`** explicitly if `auto` does not pick it up (prefer `java`
+  over the `jvm` alias).
 
 ## Consuming Grafts — [VERIFIED]
 - Maven coordinates + the Graftcode repository come from Vision; **copy exact `groupId`/`artifactId`/
@@ -1517,8 +1592,9 @@ CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar"]
 ```
 
 - Configure the host via the **static field** `GraftConfig.host` (lowercase `host` on the JVM/JS side;
-  only .NET uses `Host`), then call the **synchronous** methods that mirror the server. **Prefer static
-  calls** (stateless facade — result comes back by value in one round-trip):
+  only .NET uses `Host`), then call the methods that mirror the server (follow the generated package for
+  sync vs async). **Prefer static calls** (stateless facade — result comes back by value in one
+  round-trip):
 
 ```java
 import graft.nuget.EnergyPriceService.GraftConfig;
@@ -1541,12 +1617,10 @@ public class Main {
   the callee. Only use them when state across calls is truly required.
 - Without `GraftConfig.host` set, the client runs in monolith/in-memory mode and tries to load the
   module locally — set `host` to flip into microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's built `.jar`(s) onto the caller's classpath /
-  into its Docker image** so they load locally; (2) set **`GraftConfig.host = "inmemory"`** (or leave it
-  unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only the module
-  that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites are
-  unchanged; set `host` back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  JARs onto the caller's classpath, set **`GraftConfig.host = "inmemory"`**, and do **not** add the
+  consumed module to `gg --modules`. During multi-service conversions keep each backend remote — do not
+  collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -1566,32 +1640,31 @@ public class Main {
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. Package rejected for framework/complex types → remove `CompletableFuture`/reactive types,
-   `LocalDate`/`Instant`/`UUID`, and `List`/`Map`/`Set`/`Stream`/`Optional` from the public surface
-   (use `T[]` for collections, ISO-8601 `String` for dates).
+1. Package rejected (`422`) for framework/complex types → remove `List`/`Map`/`Set`/`Stream`/`Optional`
+   and non-catalog types. Do **not** strip `CompletableFuture` / `Instant` / `UUID` solely because older
+   rules banned them — check Vision. Prefer `T[]` for collections.
 2. Client tries to load the module locally / monolith mode → set `GraftConfig.host`.
 3. Consumer `main` leaked into the library → move it to a separate module.
 4. Remote call returns upstream error (e.g. `502`) → third-party API issue; your module did execute.
    Add retries/fallback.
 
 ## Anti-patterns
-- Don't default to REST/Spring controllers/JAX-RS/gRPC. Don't expose framework or async types
-  (`CompletableFuture`, `Mono`/`Flux`, servlet types).
+- Don't default to REST/Spring controllers/JAX-RS/gRPC. Don't expose servlet types or non-parsable
+  framework collections. Async returns (`CompletableFuture`) and parsable `Instant`/`UUID` are fine.
 - Don't expose `List<T>`/`Map<K,V>`/`Set<T>`/`Collection<T>`/`Stream<T>`/`Optional<T>` or any
-  tech-specific collection/interface — use **plain arrays `T[]`** (cross-technology, one-shot stateless).
-- Don't make custom exception types **public** — keep them package-private/`private` (grafts aren't
-  generated for exceptions yet; the gateway turns them into a plain exception on the caller, message
-  preserved).
+  tech-specific collection/interface — use **plain arrays `T[]`**.
+- Don't make custom exception types **public** — keep them package-private/`private`.
 - Don't default to **instance**/stateful objects when a `static` stateless facade works — and don't
   ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/coordinates/versions. Don't skip `GraftConfig.host` on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --modules <jar> --graftOnly`
-  is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --modules <jar> --graftOnly`
+  (prefer `--runtime java` when setting runtime). Host only when calls must travel.
 - Don't nest consumer/test projects inside the service module.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current().getHeaders()` and send them client-side via
   `GraftConfig.setHeaders(...)` / `GraftConfig.invokeWithHeaders(...)` (`com.graftcode:graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry via `graftcode-instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
 
@@ -1665,20 +1738,24 @@ fun Application.module() { routing { get("/price") { call.respond(...) } } }
 ```
 
 ### Contract types — keep the public surface portable
-The graft mirrors the **real Kotlin/JVM interface** in every consuming language, so only use
-cross-language friendly types on public signatures & public DTO properties.
+The graft mirrors the **real Kotlin/JVM interface** in every consuming language. Prefer portable types;
+parsable framework types and async returns are **supported** (see
+https://docs.graftcode.com/reference/type-compatibility-matrix).
 
-Use ONLY:
+Use:
 - `String`, `Int`, `Long`, `Double`, `Float`, `Boolean`, `java.math.BigDecimal`
-- Plain `data class` DTOs composed only of the above (nested DTOs ok)
+- **Parsable:** `java.time.Instant`, `OffsetDateTime`, `Duration`, `java.util.UUID`, `java.net.URI`
+  (pair-specific; ISO-8601 `String` / string ids remain the safest cross-language default)
+- **Async returns OK** as completed-result contracts (e.g. `CompletableFuture`). Prefer verifying
+  `suspend` / coroutine returns in Vision before relying on them; keep **`Flow`** off the public surface.
+- Plain `data class` DTOs composed only of supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `Array<T>` (or `IntArray`/`DoubleArray` etc.)
 
 Never on the public surface (each breaks portability or leaks tech specifics):
-- ❌ `suspend` functions / coroutines / `Deferred<T>` / `Flow<T>` → public methods MUST be
-  **synchronous** (run blocking internally and return the value)
-- ❌ `LocalDate`/`LocalDateTime`/`Instant`/`Duration` → use **ISO-8601 `String`**; `UUID` → `String`
+- ❌ `Flow<T>` / streaming coroutine APIs as the contract
 - ❌ `List<T>`/`Map<K,V>`/`Set<T>`/`Collection<T>`/`Iterable<T>`/`Sequence<T>` and **any other
   technology-specific collection, iterator or interface** → use **plain arrays `Array<T>`** instead
+- ❌ `LocalDate`/`LocalDateTime` when they fail generation — prefer catalog types or ISO-8601 `String`
 - ❌ nullable-heavy unions where a plain value works, `InputStream`/`OutputStream`, framework abstractions
 
 ### Collections = plain arrays `Array<T>` only (cross-technology rule)
@@ -1809,14 +1886,15 @@ CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar"]
 # CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar", "--projectKey", "YOUR_PROJECT_KEY"]
 ```
 - `--modules` points at the **built JAR** (match your `artifactId`-`version`.jar). The runtime is
-  auto-detected; pass `--runtime jvm` (or `java`) explicitly if `auto` does not pick it up.
+  auto-detected; pass **`--runtime java`** explicitly if `auto` does not pick it up (prefer `java`
+  over the `jvm` alias).
 
 ## Consuming Grafts — [VERIFIED]
 - Maven coordinates + the Graftcode repository come from Vision; **copy exact coordinates and registry
   URL** — do not guess. From Vision pick `Maven` and copy the dependency + repository block.
 - Configure the host via the **static field** `GraftConfig.host` (lowercase `host` on the JVM side),
-  then call the **synchronous** methods that mirror the server. **Prefer static calls** (stateless
-  facade — result comes back by value in one round-trip):
+  then call the methods that mirror the server (follow the generated package). **Prefer static calls**
+  (stateless facade — result comes back by value in one round-trip):
 
 ```kotlin
 import com.graft.maven.energypricecalculator.EnergyPriceCalculator
@@ -1835,12 +1913,10 @@ println(price)
   callee. Only use them when state across calls is truly required.
 - Without `GraftConfig.host` set, the client runs in monolith/in-memory mode and tries to load the
   module locally — set `host` to flip into microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's built `.jar`(s) onto the caller's classpath /
-  into its Docker image** so they load locally; (2) set **`GraftConfig.host = "inmemory"`** (or leave it
-  unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only the module
-  that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites are
-  unchanged; set `host` back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  JARs onto the caller's classpath, set **`GraftConfig.host = "inmemory"`**, and do **not** add the
+  consumed module to `gg --modules`. During multi-service conversions keep each backend remote — do not
+  collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -1860,9 +1936,9 @@ println(price)
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. Package rejected for framework/complex types → remove `suspend`/coroutine/`Flow` types,
-   `LocalDate`/`Instant`/`UUID`, and `List`/`Map`/`Set`/`Sequence` from the public surface (use
-   `Array<T>` for collections, ISO-8601 `String` for dates).
+1. Package rejected (`422`) → remove `List`/`Map`/`Set`/`Sequence`/`Flow` and non-catalog types. Do
+   **not** strip `Instant`/`UUID` solely because older rules banned them — check Vision. Prefer
+   `Array<T>` for collections.
 2. A companion method isn't discovered as static → add `@JvmStatic` (or make it a top-level function).
 3. Client tries to load the module locally / monolith mode → set `GraftConfig.host`.
 4. Consumer `main` leaked into the library → move it to a separate module.
@@ -1870,24 +1946,23 @@ println(price)
    Add retries/fallback.
 
 ## Anti-patterns
-- Don't default to REST/Ktor/Spring/gRPC. Don't expose coroutine/`suspend`/`Flow` or other framework
-  types on the public surface.
+- Don't default to REST/Ktor/Spring/gRPC. Don't expose `Flow` or non-parsable collections. Parsable
+  `Instant`/`UUID` and completed-result async are fine — verify `suspend` in Vision.
 - Don't expose `List<T>`/`Map<K,V>`/`Set<T>`/`Sequence<T>`/`Iterable<T>` or any tech-specific
-  collection/interface — use **plain arrays `Array<T>`** (cross-technology, one-shot stateless).
-- Don't make custom exception types **public** — keep them `internal`/`private` (grafts aren't
-  generated for exceptions yet; the gateway turns them into a plain exception on the caller, message
-  preserved).
+  collection/interface — use **plain arrays `Array<T>`**.
+- Don't make custom exception types **public** — keep them `internal`/`private`.
 - Don't forget `@JvmStatic` on companion-object methods you intend to expose as static.
 - Don't default to **instance**/stateful objects when a static stateless facade works — and don't ship
   a stateful contract without warning about single-instance pinning / session stickiness and handling
   the object no longer existing on the callee.
 - Don't invent registries/GUIDs/coordinates/versions. Don't skip `GraftConfig.host` on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --modules <jar> --graftOnly`
-  is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --modules <jar> --graftOnly`
+  (prefer `--runtime java` when setting runtime).
 - Don't nest consumer/test projects inside the service module.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current().getHeaders()` and send them client-side via
   `GraftConfig.setHeaders(...)` / `GraftConfig.invokeWithHeaders(...)` (`com.graftcode:graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
 
@@ -1961,18 +2036,23 @@ def price(): ...
 The graft mirrors the **real Python interface** in every consuming language, so only use cross-language
 friendly, type-hinted types on public signatures & public DTO fields.
 
-Use ONLY:
+Use:
 - `str`, `int`, `float`, `bool`
-- Plain DTOs — `@dataclass` composed only of the above (nested dataclasses ok)
+- **Parsable:** `datetime.datetime`, `datetime.timedelta`, `uuid.UUID` (pair-specific mapping;
+  ISO-8601 `str` / string ids remain the safest cross-language default) — see
+  https://docs.graftcode.com/reference/type-compatibility-matrix
+- **Async returns OK:** `async def` / coroutines as completed-result contracts (verify Caller shape in
+  Vision)
+- Plain DTOs — `@dataclass` composed only of supported members (nested dataclasses ok)
 - For any collection: **plain lists only** — `list[T]` (Python's list IS the portable array)
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ `dict`/`set`/`frozenset`/`tuple`/`Iterator`/`Generator`/`numpy`/`pandas` types and **any other
   technology-specific collection, mapping or iterator** → use **plain lists `list[T]`** instead
-- ❌ `datetime`/`date`/`time`/`timedelta` → use **ISO-8601 `str`**; `UUID` → `str`
-- ❌ `Any`/`object`/`bytes`/file handles/streams/`Callable`/framework abstractions
-- ⚠️ `async def`/coroutines, `Optional[...]`/unions, enums → use with care; verify the generated graft
-  in Vision before relying on them, and prefer plain synchronous methods with simple types
+  (public `dict`/`tuple` annotations fail generation with `422`)
+- ❌ `date`/`time` when outside the catalog path — prefer `datetime` or ISO-8601 `str`
+- ❌ `Any`/`object`/file handles/streams/`Callable`/framework abstractions
+- ⚠️ `Optional[...]`/unions, enums → use with care; verify the generated graft in Vision
 
 ### Collections = plain lists `list[T]` only (cross-technology rule)
 Graftcode is **fully cross-technology**. `dict`/`set`/`tuple`/generators are Python-specific shapes
@@ -2134,13 +2214,10 @@ os._exit(0)
   callee. Only use them when state across calls is truly required.
 - Without `GraftConfig.host` set, the client runs in monolith/in-memory mode and tries to load the
   module locally — set `host` to flip into microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's module files (`.py` + `pyproject.toml`) into the
-  caller's Docker image** on its local module path so they import locally; (2) set **`GraftConfig.host =
-  "inmemory"`** (or leave it unset — that's the default); (3) **do NOT add the consumed module to
-  `gg --modules`** — only the module that *exposes* the API is passed to `gg`; the merged one is just
-  loaded locally. Call sites are unchanged; set `host` back to `ws://`/`wss://` to return to microservice
-  mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  module files into the caller image, set **`GraftConfig.host = "inmemory"`**, and do **not** add the
+  consumed module to `gg --modules`. During multi-service conversions keep each backend remote — do not
+  collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -2161,9 +2238,9 @@ os._exit(0)
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. Package rejected / odd generated client → remove `dict`/`set`/`tuple`/generators, `datetime`/`UUID`,
-   `Any`/`bytes` from the public surface (use `list[T]` for collections, ISO-8601 `str` for dates), and
-   add type hints to every public signature.
+1. Package rejected (`422`) / odd generated client → remove `dict`/`set`/`tuple`/generators and
+   `Any`/streams. Do **not** strip `datetime`/`uuid.UUID`/`async def` solely because older rules banned
+   them — check Vision. Prefer `list[T]` + type hints on every public signature.
 2. Client tries to load the module locally / monolith mode → set `GraftConfig.host`.
 3. Unexpected public methods exposed → a consumer/test script or a non-underscored helper leaked into
    the modules directory; isolate the public surface and `_`-prefix internals.
@@ -2173,20 +2250,19 @@ os._exit(0)
 ## Anti-patterns
 - Don't default to REST/FastAPI/Flask/Django/gRPC. Don't expose framework request/response objects.
 - Don't expose `dict`/`set`/`tuple`/`Iterator`/`Generator`/`numpy`/`pandas` or any tech-specific
-  collection/mapping — use **plain lists `list[T]`** (cross-technology, one-shot stateless).
-- Don't use `Any`/`object`/`bytes` or skip type hints on the public surface.
-- Don't make custom exception classes part of the public surface — keep them `_`-prefixed/module-private
-  (grafts aren't generated for exceptions yet; the gateway turns them into a plain exception on the
-  caller, message preserved).
+  collection/mapping — use **plain lists `list[T]`**.
+- Don't use `Any`/`object` or skip type hints on the public surface.
+- Don't make custom exception classes part of the public surface — keep them `_`-prefixed/module-private.
 - Don't default to **instance**/stateful objects when a `@staticmethod` stateless facade works — and
   don't ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions. Don't skip `GraftConfig.host` on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime python --modules
-  <dir> --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime python --modules
+  <dir> --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current().get_headers()` and send them client-side via
   `GraftConfig.set_headers(...)` / `GraftConfig.invoke_with_headers(...)` (`graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry via `graftcode-instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
 
@@ -2268,18 +2344,21 @@ class PriceController {
 The graft mirrors the **real PHP interface** in every consuming language, so only use cross-language
 friendly, typed values on public signatures & public DTO properties.
 
-Use ONLY:
+Use:
 - `string`, `int`, `float`, `bool`
-- Plain DTO classes with **typed public properties** composed only of the above (nested DTOs ok)
+- Plain DTO classes with **typed public properties** composed only of supported members (nested DTOs ok)
 - For any collection: **plain list arrays only** — a sequential, integer-indexed `array` of one value
   type (the PHP equivalent of `T[]`)
+- Date/time and UUID: Graftcode supports parsable DateTime/GUID types on documented Receiver runtimes
+  (see https://docs.graftcode.com/reference/type-compatibility-matrix). For PHP Receivers, prefer
+  ISO-8601 `string` / string ids unless Vision confirms a native `\DateTimeImmutable` (or similar) path
+  for your pair — do not invent type support.
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ **Associative arrays used as maps** (string-keyed dictionaries) → model them as a **list array of a
   small DTO** with explicit typed properties instead
 - ❌ `iterable`/`Generator`/`Traversable`/`ArrayObject`/`SplObjectStorage` and **any other
   technology-specific collection or iterator** → use a **plain list array** instead
-- ❌ `\DateTime`/`\DateTimeImmutable` → use **ISO-8601 `string`**; ids → `string`
 - ❌ `mixed`/`object`/`callable`/`Closure`/`resource`/streams/framework abstractions
 - ⚠️ nullable types, union types, enums → use with care; verify the generated graft in Vision first
 
@@ -2438,12 +2517,10 @@ echo $price;
   callee. Only use them when state across calls is truly required.
 - Without the host set, the client runs in monolith/in-memory mode — set `host` to flip into
   microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's PHP class files into the caller's Docker image**
-  on its local module path so they load locally; (2) set the `GraftConfig` **host to `inmemory`** (or
-  leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-  the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-  are unchanged; set the host back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  PHP files into the caller image, set host to `inmemory`, and do **not** add the consumed module to
+  `gg --modules`. During multi-service conversions keep each backend remote — do not collapse topology
+  with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -2463,8 +2540,8 @@ echo $price;
 
 ## Debugging checklist (avoid the loop)
 1. Package rejected / odd generated client → remove associative-array maps, `iterable`/`Generator`,
-   `\DateTime`, `mixed`/`object`/`callable` from the public surface (use list arrays + ISO-8601
-   strings), and add parameter/return type declarations everywhere.
+   `mixed`/`object`/`callable` (use list arrays; prefer ISO-8601 strings for dates unless Vision
+   confirms a native date type), and add parameter/return type declarations everywhere.
 2. PHP runtime not detected → pass `--runtime php` explicitly.
 3. Client tries to load the module locally / monolith mode → set the `GraftConfig` host.
 4. Unexpected public methods exposed → a consumer/test script leaked into the modules directory;
@@ -2475,20 +2552,20 @@ echo $price;
 ## Anti-patterns
 - Don't default to REST/Laravel/Symfony/Slim/gRPC. Don't expose framework request/response objects.
 - Don't expose associative arrays as maps, `iterable`/`Generator`/`Traversable`, or any tech-specific
-  collection/iterator — use **plain list arrays** (cross-technology, one-shot stateless).
+  collection/iterator — use **plain list arrays**.
 - Don't use `mixed`/`object`/`callable` or skip type declarations on the public surface.
-- Don't expose custom exception classes on the public surface (grafts aren't generated for exceptions
-  yet; the gateway turns them into a plain exception on the caller, message preserved).
+- Don't expose custom exception classes on the public surface.
 - Don't default to **instance**/stateful objects when a `static` stateless facade works — and don't
   ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions, the Dockerfile image, or the module path —
   confirm everything against `gg` output and Vision. Don't skip the `GraftConfig` host on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime php --modules <dir>
-  --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime php --modules <dir>
+  --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext::current()->getHeaders()` and send them client-side via
   `GraftConfig::setHeaders(...)` / `GraftConfig::invokeWithHeaders(...)` (`graftcode/graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry packages exist under graftcode-plugins.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
 
@@ -2569,18 +2646,22 @@ Ruby has no static type annotations, so the contract is your **method names + th
 return**. Keep parameters and return values to cross-language friendly shapes, and **return the same
 shape every time** (don't return `nil` sometimes and an object other times).
 
-Use ONLY:
+Use:
 - Strings (`String`), integers (`Integer`), floats (`Float`), booleans (`true`/`false`)
-- Plain DTOs — a small value class / `Struct` whose fields are only the above (nested DTOs ok)
+- Plain DTOs — a small value class / `Struct` whose fields are only supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `Array` of one consistent value/DTO type (the Ruby
   equivalent of `T[]`)
+- Date/time and UUID: Graftcode supports parsable DateTime/GUID types on documented Receiver runtimes
+  (see https://docs.graftcode.com/reference/type-compatibility-matrix). For Ruby Receivers, prefer
+  ISO-8601 `String` unless Vision confirms a native `Time`/`DateTime` path for your pair — do not invent
+  type support.
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ `Hash` used as a map (string/symbol-keyed dictionary) → model it as an **array of a small DTO/
   `Struct`** with explicit fields instead
 - ❌ `Set`/`Enumerator`/lazy enumerators/`Range` and **any other technology-specific collection or
   iterator** → use a **plain `Array`** instead
-- ❌ `Symbol` on the surface → use `String`; `Time`/`Date`/`DateTime` → use **ISO-8601 `String`**
+- ❌ `Symbol` on the surface → use `String`
 - ❌ `Proc`/blocks/lambdas/`IO`/streams/framework abstractions
 - ⚠️ heterogeneous arrays / `nil`-or-value returns → avoid; keep returns homogeneous and predictable
 
@@ -2736,12 +2817,10 @@ puts price
   callee. Only use them when state across calls is truly required.
 - Without the host set, the client runs in monolith/in-memory mode — set `host` to flip into
   microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's Ruby class files into the caller's Docker image**
-  on its local module path so they load locally; (2) set the `GraftConfig` **host to `inmemory`** (or
-  leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-  the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-  are unchanged; set the host back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  Ruby files into the caller image, set host to `inmemory`, and do **not** add the consumed module to
+  `gg --modules`. During multi-service conversions keep each backend remote — do not collapse topology
+  with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -2761,8 +2840,8 @@ puts price
 
 ## Debugging checklist (avoid the loop)
 1. Package rejected / odd generated client → remove `Hash`-as-map, `Set`/`Enumerator`/`Range`,
-   `Symbol`, `Time`/`Date` from the public surface (use plain arrays + ISO-8601 strings), and keep
-   return shapes homogeneous.
+   `Symbol` (prefer plain arrays + ISO-8601 strings for dates unless Vision confirms a native date
+   type), and keep return shapes homogeneous.
 2. Ruby runtime not detected → pass `--runtime ruby` explicitly.
 3. Client tries to load the module locally / monolith mode → set the `GraftConfig` host.
 4. Unexpected public methods exposed → a consumer/test script leaked into the modules directory;
@@ -2773,20 +2852,20 @@ puts price
 ## Anti-patterns
 - Don't default to REST/Rails/Sinatra/Grape/gRPC. Don't expose Rack request/response objects.
 - Don't expose `Hash` as a map, `Set`/`Enumerator`/lazy enumerators/`Range`, or any tech-specific
-  collection/iterator — use **plain arrays** (cross-technology, one-shot stateless).
+  collection/iterator — use **plain arrays**.
 - Don't expose `Symbol`/`Proc`/blocks or return inconsistent shapes (`nil`-or-object) on the public
   surface.
-- Don't make custom exception classes part of the public surface (grafts aren't generated for
-  exceptions yet; the gateway turns them into a plain exception on the caller, message preserved).
+- Don't make custom exception classes part of the public surface.
 - Don't default to **instance**/stateful objects when a class-method stateless facade works — and don't
   ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions, the Dockerfile image, or the module path —
   confirm everything against `gg` output and Vision. Don't skip the `GraftConfig` host on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime ruby --modules <dir>
-  --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime ruby --modules <dir>
+  --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current.get_headers` and send them client-side via
   `GraftConfig.set_headers(...)` / `GraftConfig.invoke_with_headers(...)` (`graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry packages exist under graftcode-plugins.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.

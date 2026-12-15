@@ -17,8 +17,10 @@ Build **clean, composable distributed systems** using **Graftcode** as the prima
 mechanism (backend ↔ backend and frontend ↔ backend). You design **Graftcode-exposed modules**,
 not REST-first services. Public .NET classes/methods ARE the integration contract.
 
-> Sections marked **[VERIFIED]** are empirically confirmed behavior (gg **v1.2.12**, .NET 9,
-> Docker Desktop on Windows). Trust them over assumptions.
+> Sections marked **[VERIFIED]** are empirically confirmed behavior (gg **v1.5.x** lineage unless noted,
+> .NET 9). Trust them over assumptions; current type/async status:
+> https://docs.graftcode.com/reference/type-compatibility-matrix and
+> https://docs.graftcode.com/reference/known-limitations .
 
 ## Authoritative docs (source of truth)
 - Quick Start: https://github.com/grft-dev/graftcode-quick-start-guide
@@ -48,28 +50,34 @@ not REST-first services. Public .NET classes/methods ARE the integration contrac
     calls must **handle a missing/expired object** gracefully (clear error, recreate, retry).
 - Rule of thumb: **static unless proven stateful**. If unsure, make it static.
 
-### Contract Types — [VERIFIED, stricter than older docs]
-The registry validates the public surface and rejects the package on framework complex types:
-`400 (Package not supported - Using complex types from framework in public interfaces is not supported yet)`.
+### Contract Types — [docs: type compatibility matrix / known limitations]
+Package generation rejects **non-parsable** framework types with HTTP **`422`**. Parsable framework
+types and async returns are **supported** — do not ban them.
 
-Use ONLY on public signatures & public DTO properties:
+Use on public signatures & public DTO properties:
 - `string`, `int`, `double`, `decimal`, `bool`
-- Plain DTOs composed only of the above (nested DTOs ok)
+- **Parsable:** `DateTime`, `DateTimeOffset`, `TimeSpan`, `TimeOnly`, `Guid`, `Uri` (pair-specific
+  mapping; ISO-8601 `string` / string ids remain the safest cross-language default). Prefer verifying
+  the generated Caller for each direction you ship.
+- **Async returns OK:** `Task` / `Task<T>` / `ValueTask` / `async` methods — completed on the Receiver;
+  live handles are not sent over the wire.
+- Plain DTOs composed only of supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `T[]` (e.g. `string[]`, `int[]`, `SearchLocation[]`,
   nested `Day[]`).
 
 > ⚠️ **TEMPORARY — avoid `long` (`Int64`) on public APIs meant to be consumed by a JS/TS graft; use
-> `int` instead.** Graftcode currently has a bug where `long` maps to JS **`bigint`**, which **breaks in
-> stateless mode**. Until it's fixed: model 64-bit values as `int` where the range allows, or as a
-> `string` if you truly need the full 64-bit range. This applies to method parameters, return types, and
-> DTO fields. (Pure .NET↔.NET/JVM consumers aren't affected, but default to `int` for cross-tech safety.)
+> `int` instead.** `long` maps poorly to JS **`number`/`bigint`** in some paths. Model 64-bit values as
+> `int` where the range allows, or as a `string` for the full range. (Pure .NET↔.NET/JVM consumers aren't
+> affected, but default to `int` for cross-tech safety.)
 
 Never on the public surface (each breaks publish or leaks tech specifics):
-- ❌ `Task`/`Task<T>`/`async` → public methods MUST be **synchronous** (use `.GetAwaiter().GetResult()` internally)
-- ❌ `DateTime`/`DateOnly`/`TimeSpan`/`Guid` → use **ISO-8601 `string`** / `string` ids
+- ❌ `CancellationToken` (and similar) → **not** a portable public contract; keep cancellation internal /
+  use Caller-side timeouts. (Observed to fail package generation / calls — do not put it on signatures.)
+- ❌ `DateOnly` and other types **outside** the parsable catalog → often still `422`; prefer `DateTime` or
+  ISO-8601 `string`
 - ❌ `IEnumerable<T>`/`List<T>`/`IList<T>`/`ICollection<T>`/`Dictionary<,>`/`HashSet<T>` and **any other
   technology-specific collection, iterator or interface** → use **plain arrays `T[]`** instead
-- ❌ `CancellationToken`, `Stream`, `HttpRequest/HttpResponse`, controllers, framework abstractions
+- ❌ `Stream`, `HttpRequest/HttpResponse`, controllers, arbitrary BCL types, live `Task` **parameters**
 
 ### Collections = plain arrays `T[]` only (cross-technology rule)
 Graftcode is **fully cross-technology** and a graft mirrors the **real target interface** in every
@@ -114,10 +122,10 @@ public static class InvoiceService {
     }
 }
 ```
-  `RequestContext.Current` uses `[ThreadStatic]` for thread safety. **The gateway must run with
-  `--useContext=1`** — without that flag `RequestContext.Current` is `null` and no headers are readable.
-  For browser HTTP/2 + headers also pass `--http2Server=1` (and `--corsAllowedOrigins=*`), e.g.
-  `gg --modules <Assembly>.dll --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`.
+  `RequestContext.Current` uses `[ThreadStatic]` for thread safety. **Context is auto-detected** when
+  the module references `Graftcode.Context` (`--useContext` is deprecated on gg). For browser HTTP/2 +
+  headers pass `--http2Server=1` (and `--corsAllowedOrigins=*`), e.g.
+  `gg --modules <Assembly>.dll --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*`.
 - **Consumer (client).** Set the token as a header on `GraftConfig` — globally or per-call — never
   positionally:
 ```csharp
@@ -188,7 +196,8 @@ There is **no `/nuget` route to poll** in this mode — redirect to a file and r
 `--graftOnly` with hosting flags; details in the router section **Generating grafts vs hosting**.
 
 ### Workflow (local `gg`, no containers)
-1. Design contract (**`static`** sync methods + primitive/string DTOs; instance only if truly stateful).
+1. Design contract (**`static`** methods + portable/parsable DTOs; async returns OK; instance only if
+   truly stateful).
 2. `dotnet new classlib -n WeatherService` → implement → `dotnet build <Project>.csproj -v q`.
 3. `cd` into the build output that contains the DLL (e.g. `bin/Release/net9.0/` or publish dir).
 4. Download `gg` for this CPU: **Windows** `iwr grft.dev/get/gg | iex` · **macOS/Linux**
@@ -200,7 +209,8 @@ There is **no `/nuget` route to poll** in this mode — redirect to a file and r
 ### Workflow (Docker-hosted) — [VERIFIED]
 Use this path only when the user chose containers (or already has Docker hosting in the project).
 
-1. Design contract (**`static`** sync methods + primitive/string DTOs; instance only if truly stateful).
+1. Design contract (**`static`** methods + portable/parsable DTOs; async returns OK; instance only if
+   truly stateful).
 2. `dotnet new classlib -n WeatherService`
 3. Add `Dockerfile` (below) + `.dockerignore` (`bin/`, `obj/`).
 4. `dotnet build <Project>.csproj -v q` (catch compile errors; quiet so only errors reach context).
@@ -241,8 +251,8 @@ CMD ["gg", "--modules", "WeatherService.dll"]
 - Install (copy exact command/GUID from gg output):
   `dotnet add package -s https://grft.dev/<GUID>__free graft.nuget.weatherservice --version 1.0.0`
 - Configure host via the **static field** `GraftConfig.Host` (NOT a method/property), then call the
-  **synchronous** methods that mirror the server. **Prefer static calls** (stateless facade — result
-  comes back by value in one round-trip):
+  methods that mirror the server (follow the generated package for sync vs `async`). **Prefer static
+  calls** (stateless facade — result comes back by value in one round-trip):
 
 ```csharp
 using graft.nuget.WeatherService;
@@ -261,12 +271,11 @@ Console.WriteLine($"{weather.Location}: {weather.TemperatureC} °C, {weather.Con
 
 - Default config is `host=inmemory` (monolith) — without setting `GraftConfig.Host` the client tries to
   load `<Assembly>.dll` locally → `FileNotFound`. Setting `Host` = microservice mode (flip one value).
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's compiled `.dll`(s) into the caller's Docker
-  image** so they load locally; (2) set **`GraftConfig.Host = "inmemory"`** (or leave it unset — that's
-  the default); (3) **do NOT add the consumed module to `gg --modules`** — only the module that *exposes*
-  the API is passed to `gg`; the merged one is just loaded from the local folder. Call sites are
-  unchanged; flip `Host` back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** To merge: (1)
+  **copy the consumed service's compiled `.dll`(s) into the caller's Docker image**; (2) set
+  **`GraftConfig.Host = "inmemory"`** (or leave unset); (3) **do NOT add the consumed module to
+  `gg --modules`**. During a **multi-service conversion**, keep each backend on its own port and remote
+  `Host` — do not collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - Frontend (JS/TS): install via npm command from gg output; set `GraftConfig.host = "wss://<host>/ws"`.
 
@@ -358,8 +367,9 @@ graft packages resolve from grft.dev and everything else from nuget.org:
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. `400 ... complex types from framework` → remove `Task<T>`/`async`, `DateTime`/`Guid`, and
-   `List<T>`/`IEnumerable<T>`/`Dictionary<,>` from the public surface (use `T[]` for collections).
+1. `422` / framework types not supported → remove `CancellationToken`, `List<T>`/`IEnumerable<T>`/
+   `Dictionary<,>`, `DateOnly` (if rejected), streams, and other **non-parsable** types. Prefer `T[]`.
+   Do **not** strip `Task`/`DateTime`/`Guid` just because older rules banned them — check Vision.
 2. Client `FileNotFound <Assembly>.dll` → set `GraftConfig.Host` (it's in `inmemory` mode).
 3. `Config source is not valid ...` / `JSON must contain 'configurations'` → set the `GraftConfig.Host` field, don't use `SetConfig`.
 4. `CS8805` / `MSB1011` → consumer code / extra project leaked into the lib folder.
@@ -372,13 +382,13 @@ graft packages resolve from grft.dev and everything else from nuget.org:
    Look up `Authorization` **case-insensitively** (`OrdinalIgnoreCase`), never `headers["Authorization"]`.
 
 ## Anti-patterns
-- Don't default to REST. Don't expose framework types (incl. `Task<T>`, `DateTime`).
+- Don't default to REST. Don't expose **non-parsable** framework types (`CancellationToken`, `List<T>`,
+  streams, arbitrary BCL). Async returns and parsable `DateTime`/`Guid` are fine.
 - **TEMPORARY:** don't use `long` (`Int64`) on a public API consumed by a JS/TS graft — use `int` (or
-  `string` for the full 64-bit range). `long` currently maps to JS `bigint` and breaks in stateless mode.
+  `string` for the full 64-bit range).
 - Don't expose `List<T>`/`IEnumerable<T>`/`IList<T>`/`Dictionary<,>`/`HashSet<T>` or any tech-specific
-  collection/interface on the public surface — use **plain arrays `T[]`** (cross-technology, one-shot in stateless).
-- Don't make custom exception types **public** — keep them `internal`/`private` (grafts aren't generated
-  for exceptions yet; the gateway turns them into a plain `Exception` on the caller, message preserved).
+  collection/interface on the public surface — use **plain arrays `T[]`**.
+- Don't make custom exception types **public** — keep them `internal`/`private`.
 - Don't default to **instance** methods/stateful objects when a `static` stateless facade works — and
   don't ship instance/stateful contracts without warning about single-instance pinning / session
   stickiness and handling the object no longer existing on the callee.
@@ -398,11 +408,13 @@ graft packages resolve from grft.dev and everything else from nuget.org:
 - Don't omit `packageSourceMapping` in `NuGet.config` (restore works from local cache but fails in a
   clean Docker build with `NU1301`).
 - Don't hardcode the DTO's namespace (use `var`) or assume PascalCase fields (producer names, often
-  snake_case, win). Don't hardcode Vision on port 81 (v1.3.0 shares the WS port).
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --modules <Assembly>.dll
-  --graftOnly` is the default; host only when the app must actually serve calls.
+  snake_case, win). Don't hardcode Vision on port 81 (v1.3.0+ shares the WS port).
+- Don't hand-write Hypertube facades as grafts; don't start a full gateway while building — `gg
+  --modules <Assembly>.dll --graftOnly` is the default.
 - Don't flood context: fetch `gg.deb` with `wget -q`, poll `/nuget` instead of reading full `docker
   logs`, don't paste the whole `/libraries` UGM, and redirect long build/restore output to a file
   (read only the tail/errors). See **Token discipline** in the router.
+- For queue architectures use Graftcode communication plugins — don't replace the broker with raw WS.
+  OpenTelemetry via `Graftcode.Instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
