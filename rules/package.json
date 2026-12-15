@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-rules.mjs",
+    "build:skill-aware": "node scripts/build-rules.mjs --profile=skill-aware",
     "check": "node scripts/build-rules.mjs && git diff --exit-code -- Cursor Copilot Continue Windsurf Cline Claude Aider"
   }
 }

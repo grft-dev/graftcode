@@ -1,4 +1,4 @@
-# GRFT_VERSION=0.1.2
+﻿# GRFT_VERSION=0.1.2
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -6,7 +6,145 @@ $GrftVersion = '0.1.2'
 $GrftRawBase = 'https://raw.githubusercontent.com/grft-dev/graftcode/refs/heads/main/cli'
 $GrftHome = if ($env:GRFT_HOME) { $env:GRFT_HOME } else { Join-Path $env:USERPROFILE '.grft' }
 $RulesRawBase = "https://raw.githubusercontent.com/grft-dev/graftcode/refs/heads/main/rules"
+$SkillsRawBase = "https://raw.githubusercontent.com/grft-dev/graftcode/refs/heads/main/skills"
+$RepoRawBase = "https://raw.githubusercontent.com/grft-dev/graftcode/refs/heads/main"
 $RuleLangs = @('dotnet', 'java', 'kotlin', 'php', 'python', 'ruby', 'typescript-node-nextjs')
+
+function Get-GrftBundleRoot {
+    if ($env:GRFT_BUNDLE_SOURCE) {
+        $root = $env:GRFT_BUNDLE_SOURCE.TrimEnd('\', '/')
+        if (-not (Test-Path $root)) {
+            throw "GRFT_BUNDLE_SOURCE path does not exist: $root"
+        }
+        return @{ Mode = 'local'; Root = $root }
+    }
+    return @{ Mode = 'remote'; RulesBase = $RulesRawBase; SkillsBase = $SkillsRawBase }
+}
+
+function Copy-GrftDirectory {
+    param(
+        [string]$SourceDir,
+        [string]$DestDir
+    )
+
+    if (-not (Test-Path $SourceDir)) {
+        throw "Missing directory: $SourceDir"
+    }
+    if (-not (Test-Path $DestDir)) {
+        New-Item -ItemType Directory -Path $DestDir -Force | Out-Null
+    }
+    Get-ChildItem -Path $SourceDir -Force | ForEach-Object {
+        $target = Join-Path $DestDir $_.Name
+        if ($_.PSIsContainer) {
+            Copy-GrftDirectory -SourceDir $_.FullName -DestDir $target
+        }
+        else {
+            Copy-Item -Path $_.FullName -Destination $target -Force
+        }
+    }
+}
+
+function Install-GraftcodeSkillsForCursor {
+    param([hashtable]$Bundle)
+
+    $DestDir = Join-Path $PWD '.cursor\skills'
+    if (Test-Path $DestDir) {
+        Write-Host "Merging into existing .cursor\skills (graftcode files overwritten on name clash)." -ForegroundColor DarkYellow
+    }
+
+    if ($Bundle.Mode -eq 'local') {
+        $skillsSrc = Join-Path $Bundle.Root 'skills'
+        Copy-GrftDirectory -SourceDir $skillsSrc -DestDir $DestDir
+    }
+    else {
+        $manifestPath = Join-Path $env:TEMP 'graftcode-skills-manifest.json'
+        Download-FileWithSpinner -Url "$($Bundle.SkillsBase)/manifest.json" -OutputPath $manifestPath -Label 'skills/manifest.json'
+        $manifest = Get-Content -Raw $manifestPath | ConvertFrom-Json
+        if (-not $manifest.files) {
+            throw 'skills/manifest.json has no files list'
+        }
+        foreach ($rel in $manifest.files) {
+            $url = "$($Bundle.SkillsBase)/$($rel -replace '\\', '/')"
+            $out = Join-Path $DestDir ($rel -replace '/', '\')
+            $parent = Split-Path -Parent $out
+            if (-not (Test-Path $parent)) {
+                New-Item -ItemType Directory -Path $parent -Force | Out-Null
+            }
+            Download-FileWithSpinner -Url $url -OutputPath $out -Label $rel
+        }
+    }
+
+    Write-Host ""
+    Write-Host 'Installed Graftcode skills in:' -ForegroundColor Green
+    Write-Host $DestDir
+}
+
+function Install-GraftcodeAgentsMd {
+    param([hashtable]$Bundle)
+
+    $dest = Join-Path $PWD 'AGENTS.md'
+    if ($Bundle.Mode -eq 'local') {
+        $src = Join-Path $Bundle.Root 'AGENTS.md'
+        if (-not (Test-Path $src)) { return }
+        if (Test-Path $dest) {
+            $example = Join-Path $PWD 'AGENTS.md.graftcode.example'
+            Copy-Item $src $example -Force
+            Write-Host "AGENTS.md already exists — wrote graftcode template to AGENTS.md.graftcode.example (merge manually)." -ForegroundColor Yellow
+            return
+        }
+        Copy-Item $src $dest -Force
+        Write-Host 'Installed AGENTS.md' -ForegroundColor Green
+        return
+    }
+
+    if (Test-Path $dest) {
+        Download-FileWithSpinner -Url "$RepoRawBase/AGENTS.md" -OutputPath (Join-Path $PWD 'AGENTS.md.graftcode.example') -Label 'AGENTS.md.graftcode.example'
+        Write-Host 'AGENTS.md already exists — downloaded AGENTS.md.graftcode.example for manual merge.' -ForegroundColor Yellow
+    }
+    else {
+        Download-FileWithSpinner -Url "$RepoRawBase/AGENTS.md" -OutputPath $dest -Label 'AGENTS.md'
+        Write-Host 'Installed AGENTS.md' -ForegroundColor Green
+    }
+}
+
+function Install-GraftcodeRulesForCursorFromLocal {
+    param([string]$BundleRoot)
+
+    $src = Join-Path $BundleRoot 'rules\Cursor\.cursor\rules'
+    $dest = Join-Path $PWD '.cursor\rules'
+    Copy-GrftDirectory -SourceDir $src -DestDir $dest
+    Write-Host ''
+    Write-Host 'Installed Graftcode Cursor rules from local bundle in:' -ForegroundColor Green
+    Write-Host $dest
+}
+
+function Install-GraftcodeAi {
+    param([string]$Ide)
+
+    $normalized = $Ide.ToLowerInvariant()
+    if ($normalized -in @('1')) { $normalized = 'cursor' }
+
+    $bundle = Get-GrftBundleRoot
+    if ($bundle.Mode -eq 'local' -and $normalized -eq 'cursor') {
+        Install-GraftcodeRulesForCursorFromLocal -BundleRoot $bundle.Root
+    }
+    else {
+        Install-GraftcodeRulesForIde -Ide $normalized
+    }
+
+    if ($normalized -eq 'cursor') {
+        Install-GraftcodeSkillsForCursor -Bundle $bundle
+        Install-GraftcodeAgentsMd -Bundle $bundle
+        Write-Host ''
+        Write-Host 'Cursor: rules + skills installed. Other IDEs: rules only (skills discovery not verified).' -ForegroundColor DarkGray
+        if ($bundle.Mode -eq 'local') {
+            Write-Host "Bundle source: $($bundle.Root)" -ForegroundColor DarkGray
+        }
+        return
+    }
+
+    Write-Host 'Skills install is supported and verified for Cursor only; rules were installed for this IDE.' -ForegroundColor Yellow
+}
 
 function Show-GraftcodeIntro {
     Clear-Host
@@ -617,6 +755,7 @@ function Show-GrftHelp {
     Write-Host '  grft get                      Interactive installer'
     Write-Host '  grft get gg                   Download Graftcode Gateway'
     Write-Host '  grft get rules <ide>          Install AI rules (cursor, claude, copilot, ...)'
+    Write-Host '  grft get ai <ide>             Install rules + skills (Cursor: full bundle)'
     Write-Host '  grft get plugin <name>        Install plugin (rabbitmq, servicebus)'
     Write-Host '  grft uninstall                Remove ~/.grft and PATH entry'
     Write-Host '  grft version                  Show CLI version'
@@ -701,6 +840,12 @@ function Invoke-GrftCommand {
                 Install-GraftcodeRules -Ide $CliArgs[2]
             }
         }
+        { $_ -in @('ai') } {
+            if ($CliArgs.Count -lt 3) {
+                throw "Usage: grft get ai <ide>   (example: grft get ai cursor). Set GRFT_BUNDLE_SOURCE to a local graftcode repo for offline bundle."
+            }
+            Install-GraftcodeAi -Ide $CliArgs[2]
+        }
         { $_ -in @('plugin', 'plugins') } {
             if ($CliArgs.Count -lt 3) {
                 Install-GraftcodePlugins
@@ -711,7 +856,7 @@ function Invoke-GrftCommand {
         }
         default {
             Show-GrftHelp
-            throw "Unknown get target '$($CliArgs[1])'. Use: gg, rules, plugin"
+            throw "Unknown get target '$($CliArgs[1])'. Use: gg, rules, ai, plugin"
         }
     }
 

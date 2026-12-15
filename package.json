@@ -1,0 +1,19 @@
+{
+  "name": "graftcode-ai-bundle",
+  "private": true,
+  "description": "Graftcode rules + Agent Skills — build and validation scripts",
+  "type": "module",
+  "scripts": {
+    "build:knowledge": "node scripts/build-knowledge-artifacts.mjs && node scripts/build-ai-manifest.mjs",
+    "build:rules": "npm run build --prefix rules",
+    "build:rules:skill-aware": "npm run build:skill-aware --prefix rules",
+    "validate:knowledge-fresh": "node scripts/validate-knowledge-fresh.mjs",
+    "validate:skills": "node scripts/validate-skills.mjs",
+    "validate:package": "node scripts/validate-package.mjs",
+    "validate:clean": "node scripts/validate-product-clean.mjs",
+    "build:pack": "node scripts/build-skills-pack.mjs",
+    "build:pack:openbot": "node scripts/build-skills-pack.mjs --openbot",
+    "prebuild:pack": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package",
+    "prebuild:pack:openbot": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package"
+  }
+}
