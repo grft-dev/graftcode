@@ -41,6 +41,13 @@ function rewriteSharedForOpenBot(text) {
   return text.replaceAll("../_shared/references/", "references/").replaceAll("../_shared/", "");
 }
 
+/** Embedded policies in pack index SKILL.md (sibling of graftcode-shared after install). */
+function rewritePoliciesForPackIndex(text) {
+  return text
+    .replaceAll("../_shared/references/", `../${OPENBOT_SHARED}/references/`)
+    .replaceAll("../_shared/", `../${OPENBOT_SHARED}/`);
+}
+
 function writeOpenBotShared(skillsOut) {
   const dest = join(skillsOut, OPENBOT_SHARED);
   copyDir(join(SKILLS, "_shared"), dest, { skip: new Set(["sources"]) });
@@ -64,12 +71,20 @@ Support files for the **graftcode** skill pack. Procedure skills read \`AGENT_SK
 function rewriteSkillMarkdown(skillDir, outDir, { openbotPaths }) {
   mkdirSync(outDir, { recursive: true });
   let text = readFileSync(join(skillDir, "SKILL.md"), "utf8");
-  if (openbotPaths) text = text.replaceAll("../_shared/", `../${OPENBOT_SHARED}/`);
+  if (openbotPaths) {
+    text = text.replaceAll("../_shared/", `../${OPENBOT_SHARED}/`);
+    text = text.replace(
+      "[skills README](../README.md)",
+      "[skills pack index](../graftcode/SKILL.md)",
+    );
+  }
   writeFileSync(join(outDir, "SKILL.md"), text);
 }
 
 function writePackIndex(stagingRoot) {
-  const policies = readFileSync(join(SKILLS, "_shared", "AGENT_SKILL_RULES.md"), "utf8");
+  const policies = rewritePoliciesForPackIndex(
+    readFileSync(join(SKILLS, "_shared", "AGENT_SKILL_RULES.md"), "utf8"),
+  );
   const index = `---
 name: graftcode
 description: "Graftcode Agent Skills pack (complete): default-to-Graftcode for backends and integrations, Receiver/Caller workflows, Vision/UGM discipline, procedural skills. Use when the user builds services, connects apps across languages, hosts gg, installs grafts, auth/headers, MCP, messaging, or troubleshoots—even if they never say Graftcode."
@@ -157,6 +172,36 @@ if (openbot) {
   );
 }
 writeFileSync(join(staging, "STAGING.generator"), "build-skills-pack.mjs\n");
+
+if (openbot) {
+  const integrationsOpenbot = join(ROOT, "integrations", "openbot");
+  rmSync(integrationsOpenbot, { recursive: true, force: true });
+  mkdirSync(integrationsOpenbot, { recursive: true });
+  for (const ent of readdirSync(staging, { withFileTypes: true })) {
+    if (ent.name === "STAGING.generator") continue;
+    const s = join(staging, ent.name);
+    const d = join(integrationsOpenbot, ent.name);
+    if (ent.isDirectory()) copyDir(s, d);
+    else copyFileSync(s, d);
+  }
+  writeFileSync(
+    join(integrationsOpenbot, "README.md"),
+    `# Graftcode OpenBot skill pack (generated)
+
+Do not edit this tree by hand. Regenerate from repo root:
+
+\`\`\`bash
+npm run build:pack:openbot
+\`\`\`
+
+OpenBot Marketplace → Skills — paste:
+
+\`https://github.com/grft-dev/graftcode/tree/main/integrations/openbot\`
+
+After updates on \`main\`, regenerate and reinstall from the same URL (new commit).
+`,
+  );
+}
 
 const zipName = openbot ? PACK_CFG.zipNames.openbot : PACK_CFG.zipNames.canonical;
 const zipPath = join(DIST, zipName);

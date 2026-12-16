@@ -148,8 +148,15 @@ Support files for the **graftcode** skill pack. Procedure skills read ``AGENT_SK
     Write-Utf8NoBom (Join-Path $dest 'SKILL.md') $skillMd
 }
 
+function Rewrite-PoliciesForPackIndex([string]$Text) {
+    $sharedName = $Cfg.openbotSharedChild
+    return $Text `
+        -replace '\.\./_shared/references/', "../$sharedName/references/" `
+        -replace '\.\./_shared/', "../$sharedName/"
+}
+
 function Write-PackIndex($StagingRoot) {
-    $policies = Read-Utf8Text (Join-Path $SkillsRoot '_shared\AGENT_SKILL_RULES.md')
+    $policies = Rewrite-PoliciesForPackIndex (Read-Utf8Text (Join-Path $SkillsRoot '_shared\AGENT_SKILL_RULES.md'))
     $index = @"
 ---
 name: $($Cfg.packSlug)
@@ -260,6 +267,7 @@ if ($Target -eq 'OpenBot') {
         $outDir = Join-Path $skillsOut $_.Name
         New-Item -ItemType Directory -Path $outDir -Force | Out-Null
         $text = (Read-Utf8Text (Join-Path $_.FullName 'SKILL.md')) -replace '\.\./_shared/', "../$sharedName/"
+        $text = $text -replace '\[skills README\]\(\.\./README\.md\)', '[skills pack index](../graftcode/SKILL.md)'
         Write-Utf8NoBom (Join-Path $outDir 'SKILL.md') $text
     }
     Test-OpenBotInstallLayout $staging
@@ -276,6 +284,31 @@ Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $zipPath -Force
 
 $stats = Get-TreeStats $staging
 Write-Utf8NoBom (Join-Path $staging 'STAGING.generator') "Build-SkillsPack.ps1"
+
+if ($Target -eq 'OpenBot') {
+    $integrationsOpenbot = Join-Path $RepoRoot 'integrations\openbot'
+    if (Test-Path $integrationsOpenbot) { Remove-Item $integrationsOpenbot -Recurse -Force }
+    New-Item -ItemType Directory -Path $integrationsOpenbot -Force | Out-Null
+    Get-ChildItem $staging -Force | Where-Object { $_.Name -ne 'STAGING.generator' } | ForEach-Object {
+        Copy-Item $_.FullName (Join-Path $integrationsOpenbot $_.Name) -Recurse -Force
+    }
+    $readme = @'
+# Graftcode OpenBot skill pack (generated)
+
+Do not edit this tree by hand. Regenerate from repo root:
+
+```bash
+npm run build:pack:openbot
+```
+
+OpenBot Marketplace → Skills — paste:
+
+`https://github.com/grft-dev/graftcode/tree/main/integrations/openbot`
+
+After updates on `main`, regenerate and reinstall from the same URL (new commit).
+'@
+    Write-Utf8NoBom (Join-Path $integrationsOpenbot 'README.md') $readme
+}
 
 $meta = @{
     bundle           = $Cfg.bundle

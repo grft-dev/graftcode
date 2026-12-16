@@ -1,0 +1,50 @@
+name: OpenBot pack
+
+on:
+  pull_request:
+    paths:
+      - "skills/**"
+      - "scripts/**"
+      - "rules/src/**"
+      - "skills/_shared/sources/**"
+      - "package.json"
+      - "integrations/openbot/**"
+      - ".github/workflows/openbot-pack.yml"
+  push:
+    branches:
+      - cursor/audit-and-improve-graftcode-ai-skills
+    paths:
+      - "skills/**"
+      - "scripts/**"
+      - "rules/src/**"
+      - "skills/_shared/sources/**"
+      - "package.json"
+      - "integrations/openbot/**"
+      - ".github/workflows/openbot-pack.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-openbot-pack:
+    name: Verify integrations/openbot
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Regenerate OpenBot pack
+        run: npm run build:pack:openbot
+
+      - name: Check committed integrations/openbot
+        run: |
+          if ! git diff --exit-code integrations/openbot; then
+            echo "::error::integrations/openbot is out of date. Run: npm run build:pack:openbot && git add integrations/openbot"
+            git diff --stat integrations/openbot
+            exit 1
+          fi

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "bundle": "graftcode-ai-skills",
-  "generatedAt": "2026-12-15",
+  "generatedAt": "2026-12-16",
   "files": [
     "README.md",
     "_shared/.knowledge-artifacts.json",
