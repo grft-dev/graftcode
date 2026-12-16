@@ -41,7 +41,7 @@ cd .. && npm run build:knowledge
 node scripts\validate-installed-layout.mjs C:\path\to\your-app
 ```
 
-Default `-RulesProfile Recommended` installs skill-aware rules + skills (`SkillAware` internally). Use `-RulesProfile Full` for the full always-on router.
+`grft get ai-bundle cursor` installs **SkillAware** rules + skills (same idea as `-RulesProfile Recommended`). `grft get rules cursor` stays **Full** rules only. `install-graftcode-ai.ps1` defaults to SkillAware; use `-RulesProfile Full` for full always-on rules with skills.
 
 **Rules only:** `grft get rules cursor` (or claude, copilot, windsurf, continue, cline, aider).
 

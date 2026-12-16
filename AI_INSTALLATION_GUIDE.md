@@ -37,16 +37,16 @@ Default `-RulesProfile Recommended` installs skill-aware rules + skills (same as
 - Merges into existing `.cursor/skills` (overwrites files with same names).
 - If `AGENTS.md` exists, script warns — merge routing table by hand.
 
-### B. `grft get ai cursor` *(planned — not shipped in CLI yet)*
+### B. `grft get ai-bundle cursor`
 
-Target one-command distribution: rules + skills + `AGENTS.md`. Until released, use **Method A** (`install-graftcode-ai.ps1`) or rules + skills copies manually.
+Installs **SkillAware** Cursor rules + skills + `AGENTS.md` (from `main` on GitHub, or from `GRFT_BUNDLE_SOURCE` when set). Same pairing as **Method A** default. For **Full** rules with skills, use `install-graftcode-ai.ps1 -RulesProfile Full`.
 
 ### C. `grft get rules <ide>`
 
 Supported IDEs: cursor, claude, copilot, windsurf, continue, cline, aider (see CLI menu).
 
 - Fetches from `https://raw.githubusercontent.com/grft-dev/graftcode/refs/heads/main/rules/...`
-- **Skills are not included** until published via CLI backlog.
+- **Skills are not included** — use `grft get ai-bundle cursor` or Method A.
 - May overwrite prior `graftcode-*.mdc` files in IDE-specific paths.
 
 ### D. Skills Pack ZIP (OpenBot / offline)

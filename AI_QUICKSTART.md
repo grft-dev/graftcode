@@ -25,7 +25,7 @@ cd ..
 ```powershell
 $env:GRFT_BUNDLE_SOURCE = "C:\path\to\graftcode"
 cd C:\path\to\your-project
-& $env:GRFT_BUNDLE_SOURCE\cli\get.ps1 get ai cursor
+& $env:GRFT_BUNDLE_SOURCE\cli\get.ps1 get ai-bundle cursor
 node $env:GRFT_BUNDLE_SOURCE\scripts\validate-installed-layout.mjs (Get-Location)
 ```
 

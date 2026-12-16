@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Writes skills/manifest.json for grft get ai remote install. */
+/** Writes skills/manifest.json for grft get ai-bundle remote install. */
 import { readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, dirname } from "node:path";
 import { fileURLToPath } from "node:url";

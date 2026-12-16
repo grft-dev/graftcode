@@ -107,14 +107,68 @@ function Install-GraftcodeAgentsMd {
     }
 }
 
-function Install-GraftcodeRulesForCursorFromLocal {
-    param([string]$BundleRoot)
+function Resolve-GraftcodeCursorRulesLocalDir {
+    param(
+        [string]$BundleRoot,
+        [ValidateSet('Full', 'SkillAware')]
+        [string]$Profile = 'Full'
+    )
 
-    $src = Join-Path $BundleRoot 'rules\Cursor\.cursor\rules'
+    if ($Profile -eq 'SkillAware') {
+        $skillAware = Join-Path $BundleRoot 'rules\SkillAware\Cursor\.cursor\rules'
+        if (Test-Path $skillAware) {
+            return $skillAware
+        }
+        Write-Host 'SkillAware rules missing in bundle; using Full rules.' -ForegroundColor Yellow
+    }
+
+    return Join-Path $BundleRoot 'rules\Cursor\.cursor\rules'
+}
+
+function Resolve-GraftcodeCursorRulesRemoteDir {
+    param(
+        [ValidateSet('Full', 'SkillAware')]
+        [string]$Profile = 'Full'
+    )
+
+    if ($Profile -eq 'SkillAware') {
+        $skillAware = "$RulesRawBase/SkillAware/Cursor/.cursor/rules"
+        $probe = "$skillAware/graftcode-router.mdc"
+        try {
+            Invoke-WebRequest -Uri $probe -Method Head -UseBasicParsing -TimeoutSec 15 | Out-Null
+            return $skillAware
+        }
+        catch {
+            Write-Host 'SkillAware rules not on remote yet; using Full rules.' -ForegroundColor Yellow
+        }
+    }
+
+    return "$RulesRawBase/Cursor/.cursor/rules"
+}
+
+function Install-GraftcodeRulesForCursor {
+    param(
+        [hashtable]$Bundle,
+        [ValidateSet('Full', 'SkillAware')]
+        [string]$Profile = 'Full'
+    )
+
     $dest = Join-Path $PWD '.cursor\rules'
-    Copy-GrftDirectory -SourceDir $src -DestDir $dest
+    $label = if ($Profile -eq 'SkillAware') { 'SkillAware (with skills)' } else { 'Full' }
+
+    if ($Bundle.Mode -eq 'local') {
+        $src = Resolve-GraftcodeCursorRulesLocalDir -BundleRoot $Bundle.Root -Profile $Profile
+        Copy-GrftDirectory -SourceDir $src -DestDir $dest
+        Write-Host ''
+        Write-Host "Installed Graftcode Cursor $label rules from local bundle in:" -ForegroundColor Green
+        Write-Host $dest
+        return
+    }
+
+    $remoteDir = Resolve-GraftcodeCursorRulesRemoteDir -Profile $Profile
+    Download-GraftcodeRuleSet -RemoteDir $remoteDir -LocalDir $dest -Extension 'mdc' -IncludeRouter
     Write-Host ''
-    Write-Host 'Installed Graftcode Cursor rules from local bundle in:' -ForegroundColor Green
+    Write-Host "Installed Graftcode Cursor $label rules in:" -ForegroundColor Green
     Write-Host $dest
 }
 
@@ -125,24 +179,19 @@ function Install-GraftcodeAi {
     if ($normalized -in @('1')) { $normalized = 'cursor' }
 
     $bundle = Get-GrftBundleRoot
-    if ($bundle.Mode -eq 'local' -and $normalized -eq 'cursor') {
-        Install-GraftcodeRulesForCursorFromLocal -BundleRoot $bundle.Root
-    }
-    else {
-        Install-GraftcodeRulesForIde -Ide $normalized
-    }
-
     if ($normalized -eq 'cursor') {
+        Install-GraftcodeRulesForCursor -Bundle $bundle -Profile SkillAware
         Install-GraftcodeSkillsForCursor -Bundle $bundle
         Install-GraftcodeAgentsMd -Bundle $bundle
         Write-Host ''
-        Write-Host 'Cursor: rules + skills installed. Other IDEs: rules only (skills discovery not verified).' -ForegroundColor DarkGray
+        Write-Host 'Cursor: SkillAware rules + skills installed. Other IDEs: grft get ai-bundle installs Full rules only.' -ForegroundColor DarkGray
         if ($bundle.Mode -eq 'local') {
             Write-Host "Bundle source: $($bundle.Root)" -ForegroundColor DarkGray
         }
         return
     }
 
+    Install-GraftcodeRulesForIde -Ide $normalized
     Write-Host 'Skills install is supported and verified for Cursor only; rules were installed for this IDE.' -ForegroundColor Yellow
 }
 
@@ -755,7 +804,7 @@ function Show-GrftHelp {
     Write-Host '  grft get                      Interactive installer'
     Write-Host '  grft get gg                   Download Graftcode Gateway'
     Write-Host '  grft get rules <ide>          Install AI rules (cursor, claude, copilot, ...)'
-    Write-Host '  grft get ai <ide>             Install rules + skills (Cursor: full bundle)'
+    Write-Host '  grft get ai-bundle <ide>      Install rules + skills (Cursor: SkillAware rules + skills)'
     Write-Host '  grft get plugin <name>        Install plugin (rabbitmq, servicebus)'
     Write-Host '  grft uninstall                Remove ~/.grft and PATH entry'
     Write-Host '  grft version                  Show CLI version'
@@ -840,9 +889,9 @@ function Invoke-GrftCommand {
                 Install-GraftcodeRules -Ide $CliArgs[2]
             }
         }
-        { $_ -in @('ai') } {
+        { $_ -in @('ai-bundle') } {
             if ($CliArgs.Count -lt 3) {
-                throw "Usage: grft get ai <ide>   (example: grft get ai cursor). Set GRFT_BUNDLE_SOURCE to a local graftcode repo for offline bundle."
+                throw "Usage: grft get ai-bundle <ide>   (example: grft get ai-bundle cursor). Set GRFT_BUNDLE_SOURCE to a local graftcode repo for offline bundle."
             }
             Install-GraftcodeAi -Ide $CliArgs[2]
         }
@@ -856,7 +905,7 @@ function Invoke-GrftCommand {
         }
         default {
             Show-GrftHelp
-            throw "Unknown get target '$($CliArgs[1])'. Use: gg, rules, ai, plugin"
+            throw "Unknown get target '$($CliArgs[1])'. Use: gg, rules, ai-bundle, plugin"
         }
     }
 
