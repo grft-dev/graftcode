@@ -12,7 +12,7 @@
       "ruby": "e69d4cb5b80b322dd6b690cf542f99f7798555b6db78c9e23f65200c198e8e54"
     }
   },
-  "agentRulesSha256": "99be4ea876ceaa20dc6f5cf2fef71aa05b3a2e4b455738e3c42d759fc8983d83",
+  "agentRulesSha256": "53d52db3b58366b177799ea149af40313a886e970cf6181aa319c3fd220b216a",
   "runtimeRefs": {
     "runtime-dotnet.md": "7c3acfa47d971b1f8c4d8b7474a3bf08e7a653dbe8101e296b012084158cbddd",
     "runtime-typescript-node-nextjs.md": "406a609e02cb9a3bc288af236a745393088a1aea86bd6c0487c5bc88c3d493c8",

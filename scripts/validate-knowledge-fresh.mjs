@@ -22,9 +22,12 @@ function stripGeneratedBanner(md) {
 
 function expectedAgentRulesBody() {
   const src = join(ROOT, "skills", "_shared", "sources", "product-policies.md");
-  let raw = readFileSync(src, "utf8");
+  let raw = readFileSync(src, "utf8").replace(/\r\n/g, "\n");
   raw = raw
-    .replace(/^# Graftcode product policies \(canonical\)\n\nEdit \*\*only this file\*\*.*\n\n/s, "")
+    .replace(
+      /^# Graftcode product policies \(canonical\)\n\nEdit \*\*only this file\*\*[^\n]+\n\n/,
+      "",
+    )
     .replace(/\.\/references\//g, "../_shared/references/")
     .replace(
       /## Pack usage \(skills-only\)[\s\S]*$/m,
