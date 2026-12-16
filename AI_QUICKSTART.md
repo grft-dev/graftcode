@@ -6,14 +6,14 @@ Get an AI coding agent to use Graftcode correctly in **your** repo (Cursor-first
 
 - A project repo (any supported runtime)
 - [Graftcode CLI](https://docs.graftcode.com) optional: `grft get rules` installs **rules only**
-- Clone or download **this** `graftcode` folder from `skills-and-rules` if you need skills today
+- Clone the **graftcode** repository (this tree) if you need skills today
 
 ## 1. Install rules + skills (recommended)
 
-From PowerShell, with a local checkout of `skills-and-rules/graftcode`:
+From PowerShell, at the **root of this repository**:
 
 ```powershell
-cd skills-and-rules\graftcode\rules
+cd rules
 npm run build
 
 cd ..
@@ -23,7 +23,7 @@ cd ..
 **CLI bundle (Cursor):**
 
 ```powershell
-$env:GRFT_BUNDLE_SOURCE = "C:\path\to\skills-and-rules\graftcode"
+$env:GRFT_BUNDLE_SOURCE = "C:\path\to\graftcode"
 cd C:\path\to\your-project
 & $env:GRFT_BUNDLE_SOURCE\cli\get.ps1 get ai cursor
 node $env:GRFT_BUNDLE_SOURCE\scripts\validate-installed-layout.mjs (Get-Location)
@@ -41,7 +41,7 @@ Then copy `skills/` manually into `.cursor/skills/` including `_shared`.
 **Maintain pack (before release):**
 
 ```powershell
-cd C:\path\to\skills-and-rules\graftcode
+cd C:\path\to\graftcode
 node scripts/validate-skills.mjs
 node scripts/validate-package.mjs
 node scripts/build-ai-manifest.mjs
@@ -52,8 +52,10 @@ node scripts/build-skills-pack.mjs --openbot
 ## 2. Verify
 
 ```powershell
-node skills-and-rules\graftcode\scripts\validate-installed-layout.mjs C:\path\to\your-project
+node scripts\validate-installed-layout.mjs C:\path\to\your-project
 ```
+
+(Run from this repo root, or pass the full path to `scripts/validate-installed-layout.mjs` in your clone.)
 
 Open the project in Cursor. Confirm `.cursor/rules` contains `graftcode-router.mdc` and `.cursor/skills` contains `_shared`.
 

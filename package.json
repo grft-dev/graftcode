@@ -13,7 +13,7 @@
     "validate:clean": "node scripts/validate-product-clean.mjs",
     "build:pack": "node scripts/build-skills-pack.mjs",
     "build:pack:openbot": "node scripts/build-skills-pack.mjs --openbot",
-    "prebuild:pack": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package",
-    "prebuild:pack:openbot": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package"
+    "prebuild:pack": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package && npm run validate:clean",
+    "prebuild:pack:openbot": "npm run build:knowledge && npm run validate:knowledge-fresh && npm run validate:package && npm run validate:clean"
   }
 }

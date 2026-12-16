@@ -3,19 +3,22 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findForbiddenInText } from "./forbidden-product-content.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const errors = [];
-const FORBIDDEN = [/from_michal/i, /GRAFTCODE_AI_(AUDIT|EVAL|IMPROVEMENT|REVIEW|FINAL)/i, /_local_reports/i];
 const PRODUCT_ROOTS = [
   "skills",
+  "integrations/openbot",
   "rules/src",
   "examples",
   "AGENTS.md",
   "AI_QUICKSTART.md",
   "AI_INSTALLATION_GUIDE.md",
+  "AI_USAGE_GUIDE.md",
 ];
-const SKIP_NAME = /^(GRAFTCODE_AI_|validate-(package|product-clean|skills)\.mjs$)/i;
+const SKIP_NAME =
+  /^(GRAFTCODE_AI_|validate-(package|product-clean|skills)\.mjs$|forbidden-product-content\.mjs$)/i;
 
 function walk(dir, out = []) {
   if (!existsSync(dir)) return out;
@@ -54,9 +57,8 @@ for (const file of files) {
   } catch {
     continue;
   }
-  for (const re of FORBIDDEN) {
-    if (re.test(text)) errors.push(`${rel}: matches ${re}`);
-  }
+  const hits = findForbiddenInText(text);
+  for (const h of hits) errors.push(`${rel}: forbidden content (${h})`);
 }
 
 if (errors.length) {

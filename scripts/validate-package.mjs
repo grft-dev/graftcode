@@ -6,6 +6,7 @@
 import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findForbiddenInText } from "./forbidden-product-content.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PACK_CFG = JSON.parse(readFileSync(join(ROOT, "scripts", "skills-pack.config.json"), "utf8"));
@@ -15,8 +16,6 @@ const warnings = [];
 
 const FORBIDDEN_FILE_RE =
   /^(GRAFTCODE_AI_|.*\.log$|\.env|.*secret.*|.*credential.*)/i;
-const ABS_PATH_RE =
-  /[A-Za-z]:\\Users\\|[A-Za-z]:\\.*\\Graftcode\\|skills-and-rules\\|from_michal/i;
 
 function parseFrontmatter(raw) {
   const text = raw.replace(/\r\n/g, "\n");
@@ -87,12 +86,9 @@ for (const ent of skillDirs) {
   if (!fm) errors.push(`${ent.name}: invalid frontmatter`);
   else if (fm.name !== ent.name) errors.push(`${ent.name}: name mismatch in frontmatter`);
 
-  if (ABS_PATH_RE.test(text)) {
-    errors.push(`${ent.name}: absolute or developer-only path in SKILL.md`);
-  }
-
-  if (text.includes("GRAFTCODE_AI_") || text.includes("from_michal")) {
-    errors.push(`${ent.name}: references audit or internal-only paths`);
+  const forbiddenHits = findForbiddenInText(text);
+  if (forbiddenHits.length) {
+    errors.push(`${ent.name}: forbidden content in SKILL.md (${forbiddenHits.join(", ")})`);
   }
   if (/rules\/src\//i.test(text)) {
     errors.push(`${ent.name}: SKILL.md must not reference rules/src (use _shared/references/runtime-*.md)`);
@@ -122,8 +118,9 @@ for (const file of walkFiles(SKILLS)) {
   const rel = file.slice(SKILLS.length + 1);
   if (/^manifest\.json$/i.test(rel)) continue;
   const content = readFileSync(file, "utf8");
-  if (ABS_PATH_RE.test(content)) {
-    errors.push(`Absolute or internal path in ${rel}`);
+  const fileHits = findForbiddenInText(content);
+  if (fileHits.length) {
+    errors.push(`Forbidden content in ${rel} (${fileHits.join(", ")})`);
   }
 }
 
