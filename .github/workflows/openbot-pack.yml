@@ -2,7 +2,7 @@ name: OpenBot pack
 
 on:
   pull_request:
-    paths:
+    paths: &openbot-pack-paths
       - "skills/**"
       - "scripts/**"
       - "rules/src/**"
@@ -12,15 +12,8 @@ on:
       - ".github/workflows/openbot-pack.yml"
   push:
     branches:
-      - cursor/audit-and-improve-graftcode-ai-skills
-    paths:
-      - "skills/**"
-      - "scripts/**"
-      - "rules/src/**"
-      - "skills/_shared/sources/**"
-      - "package.json"
-      - "integrations/openbot/**"
-      - ".github/workflows/openbot-pack.yml"
+      - main
+    paths: *openbot-pack-paths
 
 permissions:
   contents: read
