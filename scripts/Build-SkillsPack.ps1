@@ -314,7 +314,6 @@ $meta = @{
     bundle           = $Cfg.bundle
     variant          = if ($Target -eq 'OpenBot') { 'openbot-graftcode-shared-child' } else { 'canonical-tree' }
     generator        = 'Build-SkillsPack.ps1'
-    generatedAt      = $stamp
     zip              = $zipName
     zipBytes         = (Get-Item $zipPath).Length
     unpackedBytes    = $stats.bytes

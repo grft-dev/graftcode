@@ -229,7 +229,6 @@ const meta = {
   bundle: PACK_CFG.bundle,
   variant: openbot ? "openbot-graftcode-shared-child" : "canonical-tree",
   generator: "build-skills-pack.mjs",
-  generatedAt: stamp,
   zip: zipName,
   zipBytes: statSync(zipPath).size,
   unpackedBytes: stats.bytes,

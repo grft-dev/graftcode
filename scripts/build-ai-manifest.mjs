@@ -20,7 +20,6 @@ files.sort();
 const manifest = {
   version: 1,
   bundle: "graftcode-ai-skills",
-  generatedAt: new Date().toISOString().slice(0, 10),
   files,
 };
 writeFileSync(join(SKILLS, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
