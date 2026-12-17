@@ -76,8 +76,7 @@ function shaFile(path) {
   return createHash("sha256").update(text).digest("hex");
 }
 
-const stamp = {
-  generatedAt: new Date().toISOString().slice(0, 10),
+const knowledgeStamp = {
   canonicalSources: {
     productPoliciesSha256: shaFile(POLICY_SRC),
     runtimeRules: Object.fromEntries(
@@ -89,7 +88,7 @@ const stamp = {
     langRules.map((r) => [`runtime-${r.id}.md`, shaFile(join(REFS, `runtime-${r.id}.md`))]),
   ),
 };
-writeFileSync(join(SHARED, ".knowledge-artifacts.json"), JSON.stringify(stamp, null, 2) + "\n");
+writeFileSync(join(SHARED, ".knowledge-artifacts.json"), JSON.stringify(knowledgeStamp, null, 2) + "\n");
 
 console.log(
   `build-knowledge: OK (AGENT_SKILL_RULES, ${langRules.length} runtime refs, runtime-index.md)`
