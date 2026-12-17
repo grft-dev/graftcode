@@ -1,0 +1,31 @@
+{
+  "bundle": "graftcode-ai-skills",
+  "packSlug": "graftcode",
+  "canonicalSharedDir": "_shared",
+  "openbotSharedChild": "graftcode-shared",
+  "openbotExcludeFromShared": ["sources"],
+  "procedureSkillPrefix": "graftcode-",
+  "knowledgeStampFile": "skills/_shared/.knowledge-artifacts.json",
+  "canonicalProductPolicies": "skills/_shared/sources/product-policies.md",
+  "canonicalRuntimeRulesDir": "rules/src",
+  "requiredReferences": [
+    "documentation-index.md",
+    "supported-runtimes.md",
+    "vision-and-ugm.md",
+    "trust-and-sources.md",
+    "conversion-and-topology.md",
+    "mcp-brokers-auth.md",
+    "runtime-index.md",
+    "runtime-dotnet.md",
+    "runtime-typescript-node-nextjs.md",
+    "runtime-java.md",
+    "runtime-kotlin.md",
+    "runtime-python.md",
+    "runtime-php.md",
+    "runtime-ruby.md"
+  ],
+  "zipNames": {
+    "canonical": "graftcode-skills-pack.zip",
+    "openbot": "graftcode-skills-pack-openbot.zip"
+  }
+}

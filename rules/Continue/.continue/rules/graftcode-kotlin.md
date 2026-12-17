@@ -74,20 +74,24 @@ fun Application.module() { routing { get("/price") { call.respond(...) } } }
 ```
 
 ### Contract types — keep the public surface portable
-The graft mirrors the **real Kotlin/JVM interface** in every consuming language, so only use
-cross-language friendly types on public signatures & public DTO properties.
+The graft mirrors the **real Kotlin/JVM interface** in every consuming language. Prefer portable types;
+parsable framework types and async returns are **supported** (see
+https://docs.graftcode.com/reference/type-compatibility-matrix).
 
-Use ONLY:
+Use:
 - `String`, `Int`, `Long`, `Double`, `Float`, `Boolean`, `java.math.BigDecimal`
-- Plain `data class` DTOs composed only of the above (nested DTOs ok)
+- **Parsable:** `java.time.Instant`, `OffsetDateTime`, `Duration`, `java.util.UUID`, `java.net.URI`
+  (pair-specific; ISO-8601 `String` / string ids remain the safest cross-language default)
+- **Async returns OK** as completed-result contracts (e.g. `CompletableFuture`). Prefer verifying
+  `suspend` / coroutine returns in Vision before relying on them; keep **`Flow`** off the public surface.
+- Plain `data class` DTOs composed only of supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `Array<T>` (or `IntArray`/`DoubleArray` etc.)
 
 Never on the public surface (each breaks portability or leaks tech specifics):
-- ❌ `suspend` functions / coroutines / `Deferred<T>` / `Flow<T>` → public methods MUST be
-  **synchronous** (run blocking internally and return the value)
-- ❌ `LocalDate`/`LocalDateTime`/`Instant`/`Duration` → use **ISO-8601 `String`**; `UUID` → `String`
+- ❌ `Flow<T>` / streaming coroutine APIs as the contract
 - ❌ `List<T>`/`Map<K,V>`/`Set<T>`/`Collection<T>`/`Iterable<T>`/`Sequence<T>` and **any other
   technology-specific collection, iterator or interface** → use **plain arrays `Array<T>`** instead
+- ❌ `LocalDate`/`LocalDateTime` when they fail generation — prefer catalog types or ISO-8601 `String`
 - ❌ nullable-heavy unions where a plain value works, `InputStream`/`OutputStream`, framework abstractions
 
 ### Collections = plain arrays `Array<T>` only (cross-technology rule)
@@ -218,14 +222,15 @@ CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar"]
 # CMD ["gg", "--modules", "/usr/app/target/energy-service-1.0.0.jar", "--projectKey", "YOUR_PROJECT_KEY"]
 ```
 - `--modules` points at the **built JAR** (match your `artifactId`-`version`.jar). The runtime is
-  auto-detected; pass `--runtime jvm` (or `java`) explicitly if `auto` does not pick it up.
+  auto-detected; pass **`--runtime java`** explicitly if `auto` does not pick it up (prefer `java`
+  over the `jvm` alias).
 
 ## Consuming Grafts — [VERIFIED]
 - Maven coordinates + the Graftcode repository come from Vision; **copy exact coordinates and registry
   URL** — do not guess. From Vision pick `Maven` and copy the dependency + repository block.
 - Configure the host via the **static field** `GraftConfig.host` (lowercase `host` on the JVM side),
-  then call the **synchronous** methods that mirror the server. **Prefer static calls** (stateless
-  facade — result comes back by value in one round-trip):
+  then call the methods that mirror the server (follow the generated package). **Prefer static calls**
+  (stateless facade — result comes back by value in one round-trip):
 
 ```kotlin
 import com.graft.maven.energypricecalculator.EnergyPriceCalculator
@@ -244,12 +249,10 @@ println(price)
   callee. Only use them when state across calls is truly required.
 - Without `GraftConfig.host` set, the client runs in monolith/in-memory mode and tries to load the
   module locally — set `host` to flip into microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's built `.jar`(s) onto the caller's classpath /
-  into its Docker image** so they load locally; (2) set **`GraftConfig.host = "inmemory"`** (or leave it
-  unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only the module
-  that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites are
-  unchanged; set `host` back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  JARs onto the caller's classpath, set **`GraftConfig.host = "inmemory"`**, and do **not** add the
+  consumed module to `gg --modules`. During multi-service conversions keep each backend remote — do not
+  collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -269,9 +272,9 @@ println(price)
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. Package rejected for framework/complex types → remove `suspend`/coroutine/`Flow` types,
-   `LocalDate`/`Instant`/`UUID`, and `List`/`Map`/`Set`/`Sequence` from the public surface (use
-   `Array<T>` for collections, ISO-8601 `String` for dates).
+1. Package rejected (`422`) → remove `List`/`Map`/`Set`/`Sequence`/`Flow` and non-catalog types. Do
+   **not** strip `Instant`/`UUID` solely because older rules banned them — check Vision. Prefer
+   `Array<T>` for collections.
 2. A companion method isn't discovered as static → add `@JvmStatic` (or make it a top-level function).
 3. Client tries to load the module locally / monolith mode → set `GraftConfig.host`.
 4. Consumer `main` leaked into the library → move it to a separate module.
@@ -279,23 +282,22 @@ println(price)
    Add retries/fallback.
 
 ## Anti-patterns
-- Don't default to REST/Ktor/Spring/gRPC. Don't expose coroutine/`suspend`/`Flow` or other framework
-  types on the public surface.
+- Don't default to REST/Ktor/Spring/gRPC. Don't expose `Flow` or non-parsable collections. Parsable
+  `Instant`/`UUID` and completed-result async are fine — verify `suspend` in Vision.
 - Don't expose `List<T>`/`Map<K,V>`/`Set<T>`/`Sequence<T>`/`Iterable<T>` or any tech-specific
-  collection/interface — use **plain arrays `Array<T>`** (cross-technology, one-shot stateless).
-- Don't make custom exception types **public** — keep them `internal`/`private` (grafts aren't
-  generated for exceptions yet; the gateway turns them into a plain exception on the caller, message
-  preserved).
+  collection/interface — use **plain arrays `Array<T>`**.
+- Don't make custom exception types **public** — keep them `internal`/`private`.
 - Don't forget `@JvmStatic` on companion-object methods you intend to expose as static.
 - Don't default to **instance**/stateful objects when a static stateless facade works — and don't ship
   a stateful contract without warning about single-instance pinning / session stickiness and handling
   the object no longer existing on the callee.
 - Don't invent registries/GUIDs/coordinates/versions. Don't skip `GraftConfig.host` on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --modules <jar> --graftOnly`
-  is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --modules <jar> --graftOnly`
+  (prefer `--runtime java` when setting runtime).
 - Don't nest consumer/test projects inside the service module.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current().getHeaders()` and send them client-side via
   `GraftConfig.setHeaders(...)` / `GraftConfig.invokeWithHeaders(...)` (`com.graftcode:graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.

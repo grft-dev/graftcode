@@ -133,11 +133,11 @@ transport by what the frontend needs:
 
   Enable and use HTTP/2 (per the gateway README + docs):
 ```bash
-# Host: HTTP/2 + headers needs ALL THREE flags (default --http2Port is 83):
-#   --useContext=1        -> populates RequestContext.Current (WITHOUT it, .Current is null!)
-#   --http2Server=1       -> enable the HTTP/2 server
+# Host: HTTP/2 + headers (default --http2Port is 83):
+#   --http2Server=1        -> enable the HTTP/2 server
 #   --corsAllowedOrigins=* -> allow the browser's cross-origin calls (tighten in prod)
-gg --modules <module> --useContext=1 --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*
+# Context auto-detects when the module references graftcode-context (--useContext is deprecated)
+gg --modules <module> --http2Server=1 --http2Port 8989 --corsAllowedOrigins=*
 ```
 ```ts
 // Consumer (browser): use the https:// HTTP/2 endpoint, NOT ws://; keep it stateless.
@@ -298,11 +298,13 @@ stale-server loop):
 
 ### Type guidance for public signatures
 - Preferred: `string`, `number`, `boolean`, **plain arrays `T[]`** of supported values, plain objects of
-  supported values, `Promise<T>` for async results.
+  supported values, `Promise<T>` for async results (async returns are supported as completed-result
+  contracts).
+- Parsable dates/ids on other runtimes (`DateTime`/`Guid`, `Instant`/`UUID`, …) are supported — see
+  https://docs.graftcode.com/reference/type-compatibility-matrix. ISO-8601 `string` remains the safest
+  cross-language default when one contract must serve every Caller.
 - Use with care (verify against generated Graft output first): `Date`, optional fields, nested
   objects, unions, enums.
-  > Note: the **.NET** gateway rejects `DateTime`/`Task<T>` on the public surface — if a service spans
-  > both stacks, prefer ISO-8601 `string` timestamps for cross-language safety.
 - Avoid: `any`, `unknown`, `object`, `Map`, `Set`, `Buffer`, `ReadableStream`, `Blob`, `File`,
   `FormData`, class instances with hidden state, functions/callbacks, symbols, circular structures.
 - If unsure, simplify the signature.
@@ -374,13 +376,10 @@ gg --runtime nodejs --modules ./services/pricing --graftOnly   # dir with packag
 4. Smoke-test the call **inside the real consumer project** — not in a throwaway project. Do not build a
    custom SDK or REST client; don't hardcode guessed names.
 
-> **Merge a graft to run in-process (monolith).** To make a Node service you consume via a graft run
-> inside the caller's process: (1) **copy the consumed service's compiled JS module into the caller's
-> Docker image** on its local path so it loads locally; (2) set **`GraftConfig.host = "inmemory"`** (or
-> leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-> the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-> are unchanged; set `host` back to `wss://…/ws` (or the `https://…/h2` HTTP/2 endpoint) for microservice
-> mode.
+> **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy the
+> consumed module into the caller image, set **`GraftConfig.host = "inmemory"`**, and do **not** add it
+> to `gg --modules`. During multi-service conversions keep each backend remote — do not collapse
+> topology with `inmemory`/stubs.
 
 ```js
 // frontend/scripts/smoke.mjs — ONE reusable script in the target project (keep it; don't delete)
@@ -400,6 +399,10 @@ console.log(await EnergyPriceCalculator.getPrice());
   separately** with **its own `--registry`** (copy the exact command from the `gg` logs); add quiet flags
   so install machinery doesn't flood context:
   `npm install --no-fund --no-audit --registry https://grft.dev/<GUID>__free @graft/<pkg>@<v>`
+  - Pin permanently in `.npmrc` when useful: `@graft:registry=https://grft.dev/<GUID>__free/` (pnpm uses
+    the same `.npmrc`). Prefer **npm / pnpm / Yarn Classic** for `@graft` installs — `grft.dev` serves
+    the npm registry API to npm-compatible User-Agents; Bun and Yarn Berry have been observed to get HTML
+    instead of the registry API.
   - **[VERIFIED] Don't try to resolve two `@graft/*` packages from one registry in a single `npm
     install` — it 500s.** Do base deps first, then one install per graft with its own GUID:
 ```bash
@@ -547,13 +550,18 @@ into a plain object — reuse the generated type and bind the Graft object direc
 don't `await` field accessors (`get_X()` / `set_X()`); they return values synchronously (typed
 `T | Promise<T>`) — narrow with a cast `as T` in JSX, and only `await` the top-level service call.
 Don't create a throwaway probe/test project to learn the contract or check connectivity (read
-`/libraries`, verify in the real project). Don't start a gateway (Vision + servers) while
-building/iterating — `gg --runtime nodejs --modules <dir> --graftOnly` is the default; host only when the
-app must actually serve calls (a browser consumer always needs one, `inmemory` never does). Don't run a plain `npm install` that resolves `@graft` from
-npmjs after installing each graft from its own `--registry` (reinstall from the lockfile instead).
+`/libraries`, verify in the real project). Don't hand-write Hypertube facades as grafts. Don't start a
+gateway while building/iterating — `gg --runtime nodejs --modules <dir> --graftOnly` is the default;
+host only when the app must actually serve calls (a browser consumer always needs one, `inmemory` never
+does). Don't call `process.exit()` after graft calls to force the script to end — keep the WebSocket
+open/reuse it; unref an idle connection so Node can exit when the main thread is done. Don't run a
+plain `npm install` that resolves `@graft` from npmjs after installing each graft from its own
+`--registry` (reinstall from the lockfile instead).
 Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
 server-side from `RequestContext.current.getHeaders()` and send them client-side via
 `GraftConfig.setHeaders(...)` / `GraftConfig.invokeWithHeaders(...)` (`graftcode-context`).
+Queue systems: keep the broker and use Graftcode communication plugins. OpenTelemetry via
+`graftcode-instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a Graft, it must not be integrated via hand-written
 REST, custom SDKs, or framework-specific API routes.

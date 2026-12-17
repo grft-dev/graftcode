@@ -5,6 +5,19 @@ Ready-to-use **Graftcode** rules for the most common AI coding assistants. They 
 REST/gRPC/Thrift APIs or SDK clients — with language-specific guidance for **.NET, TypeScript/Node/
 Next.js, Java, Kotlin, Python, PHP, and Ruby**.
 
+## Agent Skills (procedures)
+
+Policy lives in **rules**; step-by-step workflows live in **`../skills/`** (Agent Skills format). See
+**`../AGENTS.md`** for the catalog. Rules `src/router.md` lists the same skills and when to load them.
+Skills are not yet installed by `grft get` — copy needed folders into your agent’s skills path (e.g.
+`.cursor/skills/`).
+
+Validate skills after edits:
+
+```bash
+node ../scripts/validate-skills.mjs
+```
+
 ## Grab the folder for your tool
 
 Copy the folder that matches your assistant into the **root of your project** (merge with any existing

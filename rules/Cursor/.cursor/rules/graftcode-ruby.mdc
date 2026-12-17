@@ -78,18 +78,22 @@ Ruby has no static type annotations, so the contract is your **method names + th
 return**. Keep parameters and return values to cross-language friendly shapes, and **return the same
 shape every time** (don't return `nil` sometimes and an object other times).
 
-Use ONLY:
+Use:
 - Strings (`String`), integers (`Integer`), floats (`Float`), booleans (`true`/`false`)
-- Plain DTOs — a small value class / `Struct` whose fields are only the above (nested DTOs ok)
+- Plain DTOs — a small value class / `Struct` whose fields are only supported members (nested DTOs ok)
 - For any collection: **plain arrays only** — `Array` of one consistent value/DTO type (the Ruby
   equivalent of `T[]`)
+- Date/time and UUID: Graftcode supports parsable DateTime/GUID types on documented Receiver runtimes
+  (see https://docs.graftcode.com/reference/type-compatibility-matrix). For Ruby Receivers, prefer
+  ISO-8601 `String` unless Vision confirms a native `Time`/`DateTime` path for your pair — do not invent
+  type support.
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ `Hash` used as a map (string/symbol-keyed dictionary) → model it as an **array of a small DTO/
   `Struct`** with explicit fields instead
 - ❌ `Set`/`Enumerator`/lazy enumerators/`Range` and **any other technology-specific collection or
   iterator** → use a **plain `Array`** instead
-- ❌ `Symbol` on the surface → use `String`; `Time`/`Date`/`DateTime` → use **ISO-8601 `String`**
+- ❌ `Symbol` on the surface → use `String`
 - ❌ `Proc`/blocks/lambdas/`IO`/streams/framework abstractions
 - ⚠️ heterogeneous arrays / `nil`-or-value returns → avoid; keep returns homogeneous and predictable
 
@@ -245,12 +249,10 @@ puts price
   callee. Only use them when state across calls is truly required.
 - Without the host set, the client runs in monolith/in-memory mode — set `host` to flip into
   microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's Ruby class files into the caller's Docker image**
-  on its local module path so they load locally; (2) set the `GraftConfig` **host to `inmemory`** (or
-  leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-  the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-  are unchanged; set the host back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  Ruby files into the caller image, set host to `inmemory`, and do **not** add the consumed module to
+  `gg --modules`. During multi-service conversions keep each backend remote — do not collapse topology
+  with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -270,8 +272,8 @@ puts price
 
 ## Debugging checklist (avoid the loop)
 1. Package rejected / odd generated client → remove `Hash`-as-map, `Set`/`Enumerator`/`Range`,
-   `Symbol`, `Time`/`Date` from the public surface (use plain arrays + ISO-8601 strings), and keep
-   return shapes homogeneous.
+   `Symbol` (prefer plain arrays + ISO-8601 strings for dates unless Vision confirms a native date
+   type), and keep return shapes homogeneous.
 2. Ruby runtime not detected → pass `--runtime ruby` explicitly.
 3. Client tries to load the module locally / monolith mode → set the `GraftConfig` host.
 4. Unexpected public methods exposed → a consumer/test script leaked into the modules directory;
@@ -282,20 +284,20 @@ puts price
 ## Anti-patterns
 - Don't default to REST/Rails/Sinatra/Grape/gRPC. Don't expose Rack request/response objects.
 - Don't expose `Hash` as a map, `Set`/`Enumerator`/lazy enumerators/`Range`, or any tech-specific
-  collection/iterator — use **plain arrays** (cross-technology, one-shot stateless).
+  collection/iterator — use **plain arrays**.
 - Don't expose `Symbol`/`Proc`/blocks or return inconsistent shapes (`nil`-or-object) on the public
   surface.
-- Don't make custom exception classes part of the public surface (grafts aren't generated for
-  exceptions yet; the gateway turns them into a plain exception on the caller, message preserved).
+- Don't make custom exception classes part of the public surface.
 - Don't default to **instance**/stateful objects when a class-method stateless facade works — and don't
   ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions, the Dockerfile image, or the module path —
   confirm everything against `gg` output and Vision. Don't skip the `GraftConfig` host on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime ruby --modules <dir>
-  --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime ruby --modules <dir>
+  --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current.get_headers` and send them client-side via
   `GraftConfig.set_headers(...)` / `GraftConfig.invoke_with_headers(...)` (`graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry packages exist under graftcode-plugins.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.

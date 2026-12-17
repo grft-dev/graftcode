@@ -65,18 +65,23 @@ def price(): ...
 The graft mirrors the **real Python interface** in every consuming language, so only use cross-language
 friendly, type-hinted types on public signatures & public DTO fields.
 
-Use ONLY:
+Use:
 - `str`, `int`, `float`, `bool`
-- Plain DTOs — `@dataclass` composed only of the above (nested dataclasses ok)
+- **Parsable:** `datetime.datetime`, `datetime.timedelta`, `uuid.UUID` (pair-specific mapping;
+  ISO-8601 `str` / string ids remain the safest cross-language default) — see
+  https://docs.graftcode.com/reference/type-compatibility-matrix
+- **Async returns OK:** `async def` / coroutines as completed-result contracts (verify Caller shape in
+  Vision)
+- Plain DTOs — `@dataclass` composed only of supported members (nested dataclasses ok)
 - For any collection: **plain lists only** — `list[T]` (Python's list IS the portable array)
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ `dict`/`set`/`frozenset`/`tuple`/`Iterator`/`Generator`/`numpy`/`pandas` types and **any other
   technology-specific collection, mapping or iterator** → use **plain lists `list[T]`** instead
-- ❌ `datetime`/`date`/`time`/`timedelta` → use **ISO-8601 `str`**; `UUID` → `str`
-- ❌ `Any`/`object`/`bytes`/file handles/streams/`Callable`/framework abstractions
-- ⚠️ `async def`/coroutines, `Optional[...]`/unions, enums → use with care; verify the generated graft
-  in Vision before relying on them, and prefer plain synchronous methods with simple types
+  (public `dict`/`tuple` annotations fail generation with `422`)
+- ❌ `date`/`time` when outside the catalog path — prefer `datetime` or ISO-8601 `str`
+- ❌ `Any`/`object`/file handles/streams/`Callable`/framework abstractions
+- ⚠️ `Optional[...]`/unions, enums → use with care; verify the generated graft in Vision
 
 ### Collections = plain lists `list[T]` only (cross-technology rule)
 Graftcode is **fully cross-technology**. `dict`/`set`/`tuple`/generators are Python-specific shapes
@@ -238,13 +243,10 @@ os._exit(0)
   callee. Only use them when state across calls is truly required.
 - Without `GraftConfig.host` set, the client runs in monolith/in-memory mode and tries to load the
   module locally — set `host` to flip into microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's module files (`.py` + `pyproject.toml`) into the
-  caller's Docker image** on its local module path so they import locally; (2) set **`GraftConfig.host =
-  "inmemory"`** (or leave it unset — that's the default); (3) **do NOT add the consumed module to
-  `gg --modules`** — only the module that *exposes* the API is passed to `gg`; the merged one is just
-  loaded locally. Call sites are unchanged; set `host` back to `ws://`/`wss://` to return to microservice
-  mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  module files into the caller image, set **`GraftConfig.host = "inmemory"`**, and do **not** add the
+  consumed module to `gg --modules`. During multi-service conversions keep each backend remote — do not
+  collapse topology with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -265,9 +267,9 @@ os._exit(0)
   no reinstall needed unless the public contract changes.
 
 ## Debugging checklist (avoid the loop)
-1. Package rejected / odd generated client → remove `dict`/`set`/`tuple`/generators, `datetime`/`UUID`,
-   `Any`/`bytes` from the public surface (use `list[T]` for collections, ISO-8601 `str` for dates), and
-   add type hints to every public signature.
+1. Package rejected (`422`) / odd generated client → remove `dict`/`set`/`tuple`/generators and
+   `Any`/streams. Do **not** strip `datetime`/`uuid.UUID`/`async def` solely because older rules banned
+   them — check Vision. Prefer `list[T]` + type hints on every public signature.
 2. Client tries to load the module locally / monolith mode → set `GraftConfig.host`.
 3. Unexpected public methods exposed → a consumer/test script or a non-underscored helper leaked into
    the modules directory; isolate the public surface and `_`-prefix internals.
@@ -277,19 +279,18 @@ os._exit(0)
 ## Anti-patterns
 - Don't default to REST/FastAPI/Flask/Django/gRPC. Don't expose framework request/response objects.
 - Don't expose `dict`/`set`/`tuple`/`Iterator`/`Generator`/`numpy`/`pandas` or any tech-specific
-  collection/mapping — use **plain lists `list[T]`** (cross-technology, one-shot stateless).
-- Don't use `Any`/`object`/`bytes` or skip type hints on the public surface.
-- Don't make custom exception classes part of the public surface — keep them `_`-prefixed/module-private
-  (grafts aren't generated for exceptions yet; the gateway turns them into a plain exception on the
-  caller, message preserved).
+  collection/mapping — use **plain lists `list[T]`**.
+- Don't use `Any`/`object` or skip type hints on the public surface.
+- Don't make custom exception classes part of the public surface — keep them `_`-prefixed/module-private.
 - Don't default to **instance**/stateful objects when a `@staticmethod` stateless facade works — and
   don't ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions. Don't skip `GraftConfig.host` on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime python --modules
-  <dir> --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime python --modules
+  <dir> --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext.current().get_headers()` and send them client-side via
   `GraftConfig.set_headers(...)` / `GraftConfig.invoke_with_headers(...)` (`graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry via `graftcode-instrumentation` is supported.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.

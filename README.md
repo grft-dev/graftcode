@@ -17,7 +17,6 @@ Graftcode is the integration-layer-free development framework that lets you call
 ![Java](https://img.shields.io/badge/Java-007396?logo=java&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![Node.js](https://img.shields.io/badge/Node.js-339933?logo=nodedotjs&logoColor=white)
-![Go](https://img.shields.io/badge/Go-00ADD8?logo=go&logoColor=white)
 ![PHP](https://img.shields.io/badge/PHP-777BB4?logo=php&logoColor=white)
 ![C++](https://img.shields.io/badge/C%2B%2B-00599C?logo=c%2B%2B&logoColor=white)
 ![Ruby](https://img.shields.io/badge/Ruby-CC342D?logo=ruby&logoColor=white)
@@ -165,9 +164,13 @@ wget -qO- grft.dev/get | sh
 
 If you want to access the raw files of our ready-to-use rules and instructions for AI coding agents that are getting installed when you call abovementioned one-liner command, check the folder below:
 
-→ **[/rules](rules/)**
+→ **[/rules](rules/)** — always-on policy + per-language contracts (install via `grft get rules <ide>`).
+
+→ **[/skills](skills/)** — on-demand Agent Skills (procedures: expose, install, troubleshoot, documentation discovery). See **[AGENTS.md](AGENTS.md)** for when to load each skill. Copy skill folders into your project’s agent skills directory (e.g. Cursor: `.cursor/skills/`).
 
 These files help AI agents (Cursor, Claude, etc.) understand and effectively use Graftcode when generating or refactoring code.
+
+> **Runtime note:** AI rules target documented Graft receivers (.NET, JVM, Node, Python, PHP, Ruby). See [known limitations](https://docs.graftcode.com/reference/known-limitations) for pair-specific and unsupported paths (e.g. Perl→Graft, Go as a graft receiver).
 
 ---
 

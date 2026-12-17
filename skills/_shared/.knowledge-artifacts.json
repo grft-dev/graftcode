@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-12-16",
+  "canonicalSources": {
+    "productPoliciesSha256": "f5d6d6bfa0c0276cf198e65adcc976dbd8ec44b78fa01ba671dc926ba1c22f0e",
+    "runtimeRules": {
+      "dotnet": "f462984b06597b33894ae8b953f0f97f2041cb309460c22bcd934b1cd8fdeb3a",
+      "typescript-node-nextjs": "e46a32991a731b5fe8e9360743da6430e39dba313126da16a7882ebaf5f87d2b",
+      "java": "e7ac9aefa06aa449acf2a68da3bbd9677f16d4d38b3579faab7c628699178620",
+      "kotlin": "aa2fa5937cad6019f03a16561751f315d1968cf173919db2d7132cbfe5836e1c",
+      "python": "3ec21b0232d9980f0bef84414a851d61574b29c12f627cc2885df67774fa3c5e",
+      "php": "d318b93220afdc16c0634755c80b74b4a33ac82b7e81fb1178c468a41adc8ff8",
+      "ruby": "e69d4cb5b80b322dd6b690cf542f99f7798555b6db78c9e23f65200c198e8e54"
+    }
+  },
+  "agentRulesSha256": "53d52db3b58366b177799ea149af40313a886e970cf6181aa319c3fd220b216a",
+  "runtimeRefs": {
+    "runtime-dotnet.md": "7c3acfa47d971b1f8c4d8b7474a3bf08e7a653dbe8101e296b012084158cbddd",
+    "runtime-typescript-node-nextjs.md": "406a609e02cb9a3bc288af236a745393088a1aea86bd6c0487c5bc88c3d493c8",
+    "runtime-java.md": "2d64bf1c24e2178f389736863824be7b3a8ca12c0b1929b8b9fcd4db0bf956b2",
+    "runtime-kotlin.md": "662b43981232387090e0ae281dd787b440543e25798107c26ae8c98ac37ea97b",
+    "runtime-python.md": "6f49e34b54c1f6d28594ae089ebfbaa918bce5cd9037aade3470ecc3e88d66bf",
+    "runtime-php.md": "3ca1ecb88732586dc0948fadc09386e9f61049ef01f0800718c8faef95e30db9",
+    "runtime-ruby.md": "023b9d98e58d505abc61cfaf59e36fdce760477472c9a2d817d7238bbe1288a6"
+  }
+}

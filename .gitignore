@@ -1,0 +1,5 @@
+dist/
+GRAFTCODE_AI_*.md
+*.log
+.env
+.env.*

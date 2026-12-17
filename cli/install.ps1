@@ -70,6 +70,7 @@ Write-Host "In this PowerShell window you can run now:" -ForegroundColor Cyan
 Write-Host "  grft"
 Write-Host "  grft get gg"
 Write-Host "  grft get rules cursor"
+Write-Host "  grft get ai-bundle cursor   # SkillAware rules + skills (Cursor)"
 Write-Host "  grft get plugin rabbitmq"
 Write-Host ""
 Write-Host "Note: if you ran this from cmd.exe, that parent cmd window will still need a restart to pick up the new PATH." -ForegroundColor DarkGray

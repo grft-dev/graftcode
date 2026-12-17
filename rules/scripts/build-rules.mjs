@@ -21,8 +21,15 @@ import { fileURLToPath } from "node:url";
 import { rules, tools } from "./rules.config.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const REPO = join(ROOT, "..");
 const SRC = join(ROOT, "src");
 const WINDSURF_CHAR_LIMIT = 12000;
+const profileArg = process.argv.find((a) => a.startsWith("--profile="));
+let RULES_PROFILE =
+  process.env.GRAFTCODE_RULES_PROFILE ||
+  (profileArg ? profileArg.split("=")[1] : "") ||
+  "full";
+if (RULES_PROFILE === "ai-lite") RULES_PROFILE = "skill-aware";
 
 const warnings = [];
 let fileCount = 0;
@@ -38,8 +45,11 @@ function body(id) {
   return bodyCache.get(id);
 }
 
+const PROFILE_ROOT = RULES_PROFILE === "skill-aware" ? join(ROOT, "SkillAware") : ROOT;
+const ROUTER_PROCEDURES = join(REPO, "skills", "_shared", "sources", "router-procedures.md");
+
 function write(relPath, content) {
-  const full = join(ROOT, relPath);
+  const full = join(PROFILE_ROOT, relPath);
   mkdirSync(dirname(full), { recursive: true });
   const out = content.replace(/\r\n/g, "\n").trimEnd() + "\n";
   writeFileSync(full, out);
@@ -58,8 +68,46 @@ function languageList(refFn) {
     .join("\n");
 }
 
+function injectRouterProcedures(text) {
+  if (!text.includes("@router-procedures@")) return text;
+  const proc = readFileSync(ROUTER_PROCEDURES, "utf8")
+    .replace(/\r\n/g, "\n")
+    .replace(/^# Router procedures[\s\S]*?\n\n/, "")
+    .trim();
+  return text.replace("@router-procedures@", proc);
+}
+
+function unwrapSkillAwareOmit(text) {
+  return text.replace(
+    /<!-- @skill-aware:omit -->\r?\n?([\s\S]*?)<!-- @end:skill-aware:omit -->/g,
+    (_, inner) => inner.trim(),
+  );
+}
+
+function applySkillAwareProfile(text) {
+  const injected = injectRouterProcedures(text);
+  if (RULES_PROFILE === "skill-aware") {
+    const stripped = injected.replace(
+      /<!-- @skill-aware:omit -->[\s\S]*?<!-- @end:skill-aware:omit -->/g,
+      [
+        "",
+        "> **Skill-aware rules (use with Agent Skills):** Detailed hosting, auth, UGM, token discipline, and external-service probe live in **skills** and `_shared/references/` — not in always-on rules. Load `graftcode-expose-service`, `graftcode-install-use-graft`, `graftcode-auth-and-headers`, and related skills for procedures.",
+        "",
+      ].join("\n"),
+    );
+    const policyPath = join(REPO, "skills", "_shared", "sources", "product-policies.md");
+    let policies = readFileSync(policyPath, "utf8")
+      .replace(/\r\n/g, "\n")
+      .replace(/^# Graftcode product policies \(canonical\)\n\nEdit \*\*only this file\*\*.*\n\n/s, "")
+      .replace(/## Pack usage \(skills-only\)[\s\S]*$/m, "");
+    return `${policies.trim()}\n\n---\n\n${stripped}`;
+  }
+  return unwrapSkillAwareOmit(injected);
+}
+
 function routerBody(refFn) {
-  return body("router").replace("{{LANGUAGE_RULES_LIST}}", languageList(refFn));
+  const raw = body("router").replace("{{LANGUAGE_RULES_LIST}}", languageList(refFn));
+  return applySkillAwareProfile(raw);
 }
 
 const globsCsv = (r) => r.globs.join(",");
@@ -203,11 +251,13 @@ for (const tool of tools) {
     warnings.push(`No emitter for tool "${tool}" — skipped.`);
     continue;
   }
-  rmSync(join(ROOT, e.dir), { recursive: true, force: true }); // clean stale output
+  rmSync(join(PROFILE_ROOT, e.dir), { recursive: true, force: true }); // clean stale output
   e.fn();
 }
 
-console.log(`Generated ${fileCount} files for ${tools.length} tools from ${rules.length} source rules.`);
+console.log(
+  `Generated ${fileCount} files for ${tools.length} tools from ${rules.length} source rules (profile=${RULES_PROFILE}).`,
+);
 if (warnings.length) {
   console.log("\nWarnings:");
   for (const w of warnings) console.log(`  - ${w}`);

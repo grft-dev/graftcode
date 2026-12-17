@@ -73,18 +73,21 @@ class PriceController {
 The graft mirrors the **real PHP interface** in every consuming language, so only use cross-language
 friendly, typed values on public signatures & public DTO properties.
 
-Use ONLY:
+Use:
 - `string`, `int`, `float`, `bool`
-- Plain DTO classes with **typed public properties** composed only of the above (nested DTOs ok)
+- Plain DTO classes with **typed public properties** composed only of supported members (nested DTOs ok)
 - For any collection: **plain list arrays only** — a sequential, integer-indexed `array` of one value
   type (the PHP equivalent of `T[]`)
+- Date/time and UUID: Graftcode supports parsable DateTime/GUID types on documented Receiver runtimes
+  (see https://docs.graftcode.com/reference/type-compatibility-matrix). For PHP Receivers, prefer
+  ISO-8601 `string` / string ids unless Vision confirms a native `\DateTimeImmutable` (or similar) path
+  for your pair — do not invent type support.
 
 Never on the public surface (each breaks portability or leaks tech specifics):
 - ❌ **Associative arrays used as maps** (string-keyed dictionaries) → model them as a **list array of a
   small DTO** with explicit typed properties instead
 - ❌ `iterable`/`Generator`/`Traversable`/`ArrayObject`/`SplObjectStorage` and **any other
   technology-specific collection or iterator** → use a **plain list array** instead
-- ❌ `\DateTime`/`\DateTimeImmutable` → use **ISO-8601 `string`**; ids → `string`
 - ❌ `mixed`/`object`/`callable`/`Closure`/`resource`/streams/framework abstractions
 - ⚠️ nullable types, union types, enums → use with care; verify the generated graft in Vision first
 
@@ -243,12 +246,10 @@ echo $price;
   callee. Only use them when state across calls is truly required.
 - Without the host set, the client runs in monolith/in-memory mode — set `host` to flip into
   microservice mode.
-- **Merge a graft to run in-process (monolith).** To make a service you consume via a graft run inside
-  the caller's process: (1) **copy the consumed service's PHP class files into the caller's Docker image**
-  on its local module path so they load locally; (2) set the `GraftConfig` **host to `inmemory`** (or
-  leave it unset — that's the default); (3) **do NOT add the consumed module to `gg --modules`** — only
-  the module that *exposes* the API is passed to `gg`; the merged one is just loaded locally. Call sites
-  are unchanged; set the host back to `ws://`/`wss://` to return to microservice mode.
+- **Merge a graft to run in-process (monolith) — only when the user wants a monolith.** Copy consumed
+  PHP files into the caller image, set host to `inmemory`, and do **not** add the consumed module to
+  `gg --modules`. During multi-service conversions keep each backend remote — do not collapse topology
+  with `inmemory`/stubs.
 - Server-side exceptions propagate to the caller (e.g. upstream `502`). Make remote methods resilient.
 - **Token discipline (see router):** learn the contract from `/libraries` but **don't paste the whole
   UGM** — save it and `grep` for `STATIC_METHOD`/`INSTANCE_FIELD`/`TYPE_USAGE_*`. After install, don't
@@ -268,8 +269,8 @@ echo $price;
 
 ## Debugging checklist (avoid the loop)
 1. Package rejected / odd generated client → remove associative-array maps, `iterable`/`Generator`,
-   `\DateTime`, `mixed`/`object`/`callable` from the public surface (use list arrays + ISO-8601
-   strings), and add parameter/return type declarations everywhere.
+   `mixed`/`object`/`callable` (use list arrays; prefer ISO-8601 strings for dates unless Vision
+   confirms a native date type), and add parameter/return type declarations everywhere.
 2. PHP runtime not detected → pass `--runtime php` explicitly.
 3. Client tries to load the module locally / monolith mode → set the `GraftConfig` host.
 4. Unexpected public methods exposed → a consumer/test script leaked into the modules directory;
@@ -280,19 +281,19 @@ echo $price;
 ## Anti-patterns
 - Don't default to REST/Laravel/Symfony/Slim/gRPC. Don't expose framework request/response objects.
 - Don't expose associative arrays as maps, `iterable`/`Generator`/`Traversable`, or any tech-specific
-  collection/iterator — use **plain list arrays** (cross-technology, one-shot stateless).
+  collection/iterator — use **plain list arrays**.
 - Don't use `mixed`/`object`/`callable` or skip type declarations on the public surface.
-- Don't expose custom exception classes on the public surface (grafts aren't generated for exceptions
-  yet; the gateway turns them into a plain exception on the caller, message preserved).
+- Don't expose custom exception classes on the public surface.
 - Don't default to **instance**/stateful objects when a `static` stateless facade works — and don't
   ship a stateful contract without warning about single-instance pinning / session stickiness and
   handling the object no longer existing on the callee.
 - Don't invent registries/GUIDs/package names/versions, the Dockerfile image, or the module path —
   confirm everything against `gg` output and Vision. Don't skip the `GraftConfig` host on the consumer.
-- Don't start a gateway (Vision + servers) while building/iterating — `gg --runtime php --modules <dir>
-  --graftOnly` is the default; host only when the app must actually serve calls.
+- Don't hand-write grafts; don't start a full gateway while building — `gg --runtime php --modules <dir>
+  --graftOnly` is the default.
 - Don't accept JWTs/`Authorization`/`X-Api-Key`/session/tenant tokens as method parameters — read them
   server-side from `RequestContext::current()->getHeaders()` and send them client-side via
   `GraftConfig::setHeaders(...)` / `GraftConfig::invokeWithHeaders(...)` (`graftcode/graftcode-context`).
+- Queue systems: use communication plugins; OpenTelemetry packages exist under graftcode-plugins.
 
 **Final rule:** if something can be integrated via a graft, it MUST NOT be integrated via hand-written REST or custom SDKs.
