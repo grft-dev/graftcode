@@ -1,5 +1,7 @@
 # graftcode
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-grft-dev-graftcode-06baa685/badge.svg)](https://www.tensorblock.co/mcp/servers/github-grft-dev-graftcode-06baa685)
+
 [![Graftcode](https://img.shields.io/badge/Graftcode-Integration--Layer--Free-0A66C2?style=for-the-badge)](https://github.com/grft-dev/graftcode)
 
 [![Roadmap](https://img.shields.io/badge/Roadmap-Featurebase-8A2BE2?style=for-the-badge&logo=roadmap&logoColor=white)](https://graftcode.featurebase.app/dashboard/roadmap)
